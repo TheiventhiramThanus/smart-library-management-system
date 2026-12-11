@@ -83,8 +83,11 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const voices = window.speechSynthesis.getVoices();
       setAvailableVoices(voices);
       if (!selectedVoiceName && voices.length > 0) {
-        const english = voices.find(v => v.lang.startsWith('en')) || voices[0];
-        setSelectedVoiceName(english.name);
+        const preferred =
+          voices.find(v => v.localService && v.lang.startsWith('en')) ||
+          voices.find(v => v.lang.startsWith('en')) ||
+          voices[0];
+        setSelectedVoiceName(preferred.name);
       }
     };
     loadVoices();
@@ -99,6 +102,10 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [highlights, setHighlights] = useState<Highlight[]>([]);
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const queueRef = useRef<string[]>([]);
+  const chunkIndexRef = useRef<number>(0);
+  const speakingTokenRef = useRef<number>(0);
 
   // Timer effect
   useEffect(() => {
@@ -253,28 +260,88 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setHighlights(prev => prev.filter(h => h.id !== highlightId));
   };
 
+  const splitIntoSpeechChunks = (text: string): string[] => {
+    const cleaned = text.replace(/\s+/g, ' ').trim();
+    if (!cleaned) return [];
+    const sentences = cleaned.match(/[^.!?]+[.!?]*/g) || [cleaned];
+    const chunks: string[] = [];
+    let current = '';
+    for (const s of sentences) {
+      if ((current + ' ' + s).trim().length > 180) {
+        if (current.trim()) chunks.push(current.trim());
+        current = s.trim();
+      } else {
+        current = (current + ' ' + s).trim();
+      }
+    }
+    if (current.trim()) chunks.push(current.trim());
+    return chunks;
+  };
+
+  const speakNextChunk = (token: number, rate: number, voiceName: string) => {
+    if (token !== speakingTokenRef.current) return;
+    if (chunkIndexRef.current >= queueRef.current.length) {
+      setIsSpeechActive(false);
+      setIsSpeechPaused(false);
+      utteranceRef.current = null;
+      return;
+    }
+
+    const chunk = queueRef.current[chunkIndexRef.current];
+    const utterance = new SpeechSynthesisUtterance(chunk);
+    utterance.lang = 'en-US';
+    utterance.rate = rate;
+    utterance.pitch = 1.0;
+    utterance.volume = 1.0;
+
+    const voices = window.speechSynthesis.getVoices();
+    const preferred =
+      voices.find(v => v.name === voiceName) ||
+      voices.find(v => v.localService && v.lang.startsWith('en')) ||
+      voices.find(v => v.lang.startsWith('en'));
+    if (preferred) utterance.voice = preferred;
+
+    utterance.onend = () => {
+      if (token !== speakingTokenRef.current) return;
+      chunkIndexRef.current += 1;
+      speakNextChunk(token, rate, voiceName);
+    };
+    utterance.onerror = () => {
+      if (token !== speakingTokenRef.current) return;
+      setIsSpeechActive(false);
+      setIsSpeechPaused(false);
+      utteranceRef.current = null;
+    };
+
+    // Keep ref alive so Chromium GC does not drop speech mid-sentence
+    utteranceRef.current = utterance;
+    window.speechSynthesis.resume();
+    window.speechSynthesis.speak(utterance);
+  };
+
   const speakText = (textToRead: string) => {
-    if (!('speechSynthesis' in window)) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       alert('Text-to-speech is not supported in this browser.');
       return;
     }
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(textToRead);
-    utterance.rate = speechRate;
-    utterance.pitch = 1.0;
-    const chosen = availableVoices.find(v => v.name === selectedVoiceName);
-    if (chosen) utterance.voice = chosen;
-    utterance.onend = () => {
-      setIsSpeechActive(false);
-      setIsSpeechPaused(false);
-    };
-    utterance.onerror = () => {
-      setIsSpeechActive(false);
-      setIsSpeechPaused(false);
-    };
-    window.speechSynthesis.speak(utterance);
+
+    const token = Date.now();
+    speakingTokenRef.current = token;
+    queueRef.current = splitIntoSpeechChunks(textToRead);
+    chunkIndexRef.current = 0;
+
     setIsSpeechActive(true);
     setIsSpeechPaused(false);
+
+    // Chromium/Electron silently drops speak() if called synchronously right after cancel()
+    const start = () => speakNextChunk(token, speechRate, selectedVoiceName);
+    if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+      window.speechSynthesis.cancel();
+      setTimeout(start, 80);
+    } else {
+      window.speechSynthesis.resume();
+      setTimeout(start, 20);
+    }
   };
 
   const pauseSpeech = () => {
@@ -292,6 +359,10 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const stopSpeech = () => {
+    speakingTokenRef.current = 0;
+    queueRef.current = [];
+    chunkIndexRef.current = 0;
+    utteranceRef.current = null;
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -300,7 +371,7 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const toggleSpeech = () => {
-    if (!('speechSynthesis' in window)) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       alert('Text-to-speech is not supported in this browser.');
       return;
     }
