@@ -18,6 +18,7 @@ interface ReaderContextType {
   isTwoPageMode: boolean;
   isSpeechActive: boolean;
   isSpeechPaused: boolean;
+  activeSpeechSentenceIndex: number;
   speechRate: number;
   selectedVoiceName: string;
   availableVoices: SpeechSynthesisVoice[];
@@ -28,6 +29,7 @@ interface ReaderContextType {
   goToPage: (page: number) => void;
   nextPage: () => void;
   prevPage: () => void;
+  setTotalPages: (pages: number) => void;
   setTheme: (theme: ReaderTheme) => void;
   setFont: (font: ReaderFont) => void;
   setFontSize: (size: number) => void;
@@ -36,6 +38,7 @@ interface ReaderContextType {
   setIsTwoPageMode: (twoPage: boolean) => void;
   toggleSpeech: () => void;
   speakText: (text: string) => void;
+  speakSentences: (sentences: string[], onComplete?: () => void, startIndex?: number) => void;
   pauseSpeech: () => void;
   resumeSpeech: () => void;
   stopSpeech: () => void;
@@ -73,6 +76,7 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [currentWpm, setCurrentWpm] = useState<number>(240);
   const [isSpeechActive, setIsSpeechActive] = useState<boolean>(false);
   const [isSpeechPaused, setIsSpeechPaused] = useState<boolean>(false);
+  const [activeSpeechSentenceIndex, setActiveSpeechSentenceIndex] = useState<number>(-1);
   const [speechRate, setSpeechRate] = useState<number>(1.0);
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceName, setSelectedVoiceName] = useState<string>('');
@@ -104,6 +108,8 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const queueRef = useRef<string[]>([]);
+  const onCompleteRef = useRef<(() => void) | undefined>(undefined);
+  const trackSentenceRef = useRef<boolean>(false);
   const chunkIndexRef = useRef<number>(0);
   const speakingTokenRef = useRef<number>(0);
 
@@ -283,11 +289,19 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (chunkIndexRef.current >= queueRef.current.length) {
       setIsSpeechActive(false);
       setIsSpeechPaused(false);
+      setActiveSpeechSentenceIndex(-1);
       utteranceRef.current = null;
+      const cb = onCompleteRef.current;
+      onCompleteRef.current = undefined;
+      if (cb) cb();
       return;
     }
 
-    const chunk = queueRef.current[chunkIndexRef.current];
+    const idx = chunkIndexRef.current;
+    if (trackSentenceRef.current) {
+      setActiveSpeechSentenceIndex(idx);
+    }
+    const chunk = queueRef.current[idx];
     const utterance = new SpeechSynthesisUtterance(chunk);
     utterance.lang = 'en-US';
     utterance.rate = rate;
@@ -310,7 +324,9 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (token !== speakingTokenRef.current) return;
       setIsSpeechActive(false);
       setIsSpeechPaused(false);
+      setActiveSpeechSentenceIndex(-1);
       utteranceRef.current = null;
+      onCompleteRef.current = undefined;
     };
 
     // Keep ref alive so Chromium GC does not drop speech mid-sentence
@@ -329,11 +345,43 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     speakingTokenRef.current = token;
     queueRef.current = splitIntoSpeechChunks(textToRead);
     chunkIndexRef.current = 0;
+    trackSentenceRef.current = false;
+    onCompleteRef.current = undefined;
+    setActiveSpeechSentenceIndex(-1);
 
     setIsSpeechActive(true);
     setIsSpeechPaused(false);
 
     // Chromium/Electron silently drops speak() if called synchronously right after cancel()
+    const start = () => speakNextChunk(token, speechRate, selectedVoiceName);
+    if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+      window.speechSynthesis.cancel();
+      setTimeout(start, 80);
+    } else {
+      window.speechSynthesis.resume();
+      setTimeout(start, 20);
+    }
+  };
+
+  const speakSentences = (sentences: string[], onComplete?: () => void, startIndex = 0) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      alert('Text-to-speech is not supported in this browser.');
+      return;
+    }
+    const cleanSentences = sentences.map(s => s.trim());
+    if (cleanSentences.length === 0 || startIndex >= cleanSentences.length) return;
+
+    const token = Date.now();
+    speakingTokenRef.current = token;
+    queueRef.current = cleanSentences;
+    chunkIndexRef.current = Math.max(0, startIndex);
+    trackSentenceRef.current = true;
+    onCompleteRef.current = onComplete;
+
+    setIsSpeechActive(true);
+    setIsSpeechPaused(false);
+    setActiveSpeechSentenceIndex(chunkIndexRef.current);
+
     const start = () => speakNextChunk(token, speechRate, selectedVoiceName);
     if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
       window.speechSynthesis.cancel();
@@ -362,12 +410,15 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     speakingTokenRef.current = 0;
     queueRef.current = [];
     chunkIndexRef.current = 0;
+    trackSentenceRef.current = false;
+    onCompleteRef.current = undefined;
     utteranceRef.current = null;
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
     setIsSpeechActive(false);
     setIsSpeechPaused(false);
+    setActiveSpeechSentenceIndex(-1);
   };
 
   const toggleSpeech = () => {
@@ -399,6 +450,7 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isTwoPageMode,
         isSpeechActive,
         isSpeechPaused,
+        activeSpeechSentenceIndex,
         speechRate,
         selectedVoiceName,
         availableVoices,
@@ -409,6 +461,7 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         goToPage,
         nextPage,
         prevPage,
+        setTotalPages,
         setTheme,
         setFont,
         setFontSize,
@@ -417,6 +470,7 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setIsTwoPageMode,
         toggleSpeech,
         speakText,
+        speakSentences,
         pauseSpeech,
         resumeSpeech,
         stopSpeech,

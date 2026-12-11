@@ -22,7 +22,9 @@ import {
   Share2,
   Columns,
   Square,
-  Sparkles
+  Sparkles,
+  Download,
+  Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useNotification } from '../../context/NotificationContext';
@@ -42,6 +44,7 @@ export const DigitalReader: React.FC = () => {
     isTwoPageMode,
     isSpeechActive,
     isSpeechPaused,
+    activeSpeechSentenceIndex,
     speechRate,
     selectedVoiceName,
     availableVoices,
@@ -51,6 +54,7 @@ export const DigitalReader: React.FC = () => {
     goToPage,
     nextPage,
     prevPage,
+    setTotalPages,
     setTheme,
     setFont,
     setFontSize,
@@ -59,6 +63,7 @@ export const DigitalReader: React.FC = () => {
     setIsTwoPageMode,
     toggleSpeech,
     speakText,
+    speakSentences,
     pauseSpeech,
     resumeSpeech,
     stopSpeech,
@@ -84,6 +89,11 @@ export const DigitalReader: React.FC = () => {
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [flippedCard, setFlippedCard] = useState<Record<number, boolean>>({});
   const [showPdfView, setShowPdfView] = useState(false);
+  const [bookPages, setBookPages] = useState<{ pageNumber: number; title: string; text: string }[]>([]);
+  const [pagesLoading, setPagesLoading] = useState(false);
+  const [isNativePdfBook, setIsNativePdfBook] = useState(false);
+  const [flipDirection, setFlipDirection] = useState<1 | -1>(1);
+  const activeSentenceElRef = useRef<HTMLSpanElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selectedText, setSelectedText] = useState('');
@@ -93,14 +103,49 @@ export const DigitalReader: React.FC = () => {
   const [newBookmarkNote, setNewBookmarkNote] = useState('');
   const [showBookmarkModal, setShowBookmarkModal] = useState(false);
 
+  // Load full paginated book text whenever reader opens a book
+  useEffect(() => {
+    if (!isOpen || !activeBook?.id) return;
+    let cancelled = false;
+    setPagesLoading(true);
+    setShowPdfView(false);
+    setBookPages([]);
+    fetch(`/api/books/${encodeURIComponent(activeBook.id)}/full-pages`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data || !Array.isArray(data.pages) || data.pages.length === 0) return;
+        setBookPages(data.pages);
+        setIsNativePdfBook(Boolean(data.isNativePdf));
+        setTotalPages(data.pages.length);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setPagesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeBook?.id]);
+
+  // Smoothly scroll the currently spoken sentence into view
+  useEffect(() => {
+    if (isSpeechActive && activeSpeechSentenceIndex >= 0 && activeSentenceElRef.current) {
+      activeSentenceElRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [isSpeechActive, activeSpeechSentenceIndex]);
+
   // Keyboard navigation
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        setFlipDirection(1);
+        stopSpeech();
         nextPage();
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        setFlipDirection(-1);
+        stopSpeech();
         prevPage();
       } else if (e.key === 'Escape') {
         if (activeTab !== 'none') {
@@ -113,7 +158,7 @@ export const DigitalReader: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, activeTab, nextPage, prevPage, closeReader]);
+  }, [isOpen, activeTab, nextPage, prevPage, closeReader, stopSpeech]);
 
   // Sync reading session log on unmount / close
   const initialTimeRef = useRef(timeSpentSeconds);
@@ -145,8 +190,8 @@ export const DigitalReader: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           bookTitle: activeBook.title,
-          chapterTitle: activeChapter?.title || currentChapterTitle,
-          content: activeChapter?.content || activeBook.description,
+          chapterTitle: activePageTitle || activeChapter?.title || currentChapterTitle,
+          content: activePageText || activeChapter?.content || activeBook.description,
           mode,
         }),
       });
@@ -189,8 +234,63 @@ export const DigitalReader: React.FC = () => {
     }
   };
 
-  // Find active chapter text
+  // Find active chapter or paginated page text
   const currentChapter = activeBook.chapters?.find(c => currentPage >= c.pageNumber) || activeBook.chapters?.[0];
+  const currentPaginatedPage = bookPages[currentPage - 1];
+  const activePageTitle =
+    currentPaginatedPage?.title || currentChapter?.title || `Page ${currentPage}`;
+  const activePageText =
+    currentPaginatedPage?.text ||
+    currentChapter?.content ||
+    `${activeBook.excerpt || activeBook.description || ''}\n\nPage ${currentPage} of ${activeBook.title}.`;
+
+  // Split active page into paragraphs & numbered sentences for live animated TTS highlighting
+  const paragraphItems: { sentences: { text: string; flatIdx: number }[] }[] = [];
+  let flatSentenceCounter = 0;
+  for (const para of activePageText.split(/\n{2,}/)) {
+    const cleanPara = para.trim();
+    if (!cleanPara) continue;
+    const rawSentences = cleanPara.match(/[^.!?]+[.!?]*/g) || [cleanPara];
+    const items = rawSentences
+      .map(s => s.trim())
+      .filter(Boolean)
+      .map(s => ({ text: s, flatIdx: flatSentenceCounter++ }));
+    if (items.length > 0) {
+      paragraphItems.push({ sentences: items });
+    }
+  }
+  const pageSentences = paragraphItems.flatMap(p => p.sentences.map(s => s.text));
+
+  const handleFlipPrev = () => {
+    if (currentPage <= 1) return;
+    setFlipDirection(-1);
+    stopSpeech();
+    prevPage();
+  };
+
+  const handleFlipNext = () => {
+    if (currentPage >= totalPages) return;
+    setFlipDirection(1);
+    stopSpeech();
+    nextPage();
+  };
+
+  const handleTogglePageSpeech = () => {
+    if (isSpeechActive) {
+      stopSpeech();
+      return;
+    }
+    if (pageSentences.length > 0) {
+      speakSentences(pageSentences, () => {
+        if (currentPage < totalPages) {
+          setFlipDirection(1);
+          nextPage();
+        }
+      });
+    } else {
+      toggleSpeech();
+    }
+  };
 
   // Reading time formatter
   const formatReadingTime = (sec: number) => {
@@ -261,18 +361,19 @@ export const DigitalReader: React.FC = () => {
 
         {/* Action Controls */}
         <div className="flex items-center gap-1 sm:gap-2">
-          {/* Text to Speech */}
+          {/* Text to Speech (Animated Live Voice Highlighting) */}
           <button
-            onClick={toggleSpeech}
-            className={`p-2 rounded-xl transition-all ${
+            onClick={handleTogglePageSpeech}
+            className={`px-2.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all ${
               isSpeechActive
                 ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30 animate-pulse'
-                : 'hover:bg-black/5 dark:hover:bg-white/10 opacity-80'
+                : 'hover:bg-black/5 dark:hover:bg-white/10 opacity-85'
             }`}
-            title={isSpeechActive ? 'Pause Narration' : 'Read Aloud (TTS)'}
+            title={isSpeechActive ? 'Stop Voice Narration' : 'Read Page Aloud with Highlight'}
             id="reader-btn-tts"
           >
             {isSpeechActive ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            <span className="hidden lg:inline">{isSpeechActive ? 'Stop Voice' : 'Listen Page'}</span>
           </button>
 
           {/* Dual Page Mode (Desktop) */}
@@ -321,8 +422,20 @@ export const DigitalReader: React.FC = () => {
             <Highlighter className="w-4 h-4" />
           </button>
 
-          {/* Embedded PDF Viewer Toggle when a real PDF is uploaded */}
-          {(activeBook.digitalFileUrl || activeBook.fileUrl)?.toLowerCase().endsWith('.pdf') && (
+          {/* Download Real PDF for any of the 20 books */}
+          <a
+            href={`/api/books/${encodeURIComponent(activeBook.id)}/download-pdf`}
+            download
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold border border-black/30 bg-white text-black hover:bg-black hover:text-white flex items-center gap-1 transition-colors"
+            title="Download Full Book as PDF"
+            id="reader-btn-download-pdf"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">PDF</span>
+          </a>
+
+          {/* Embedded PDF Viewer Toggle */}
+          {(isNativePdfBook || (activeBook.digitalFileUrl || activeBook.fileUrl)?.toLowerCase().endsWith('.pdf')) && (
             <button
               onClick={() => setShowPdfView(v => !v)}
               className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
@@ -330,7 +443,7 @@ export const DigitalReader: React.FC = () => {
               }`}
               title="Toggle Embedded PDF Viewer"
             >
-              {showPdfView ? 'Text View' : 'View PDF'}
+              {showPdfView ? 'Flip Reader' : 'View PDF'}
             </button>
           )}
 
@@ -425,9 +538,9 @@ export const DigitalReader: React.FC = () => {
         </div>
       )}
       <div className="flex-1 flex overflow-hidden relative">
-        {showPdfView && (activeBook.digitalFileUrl || activeBook.fileUrl) ? (
+        {showPdfView ? (
           <iframe
-            src={activeBook.digitalFileUrl || activeBook.fileUrl}
+            src={`/api/books/${encodeURIComponent(activeBook.id)}/download-pdf?inline=1`}
             title={activeBook.title}
             className="w-full h-full border-0 bg-white"
           />
@@ -976,46 +1089,134 @@ export const DigitalReader: React.FC = () => {
           className="flex-1 overflow-y-auto flex flex-col items-center justify-between py-6 px-4 sm:px-8 relative"
           style={{ paddingLeft: `${marginWidth}px`, paddingRight: `${marginWidth}px` }}
         >
-          {/* Book Content Container */}
-          <div
-            className={`w-full max-w-3xl flex-1 ${getFontFamily(font)}`}
-            style={{ fontSize: `${fontSize}px`, lineHeight: lineHeight }}
+          {/* Left Tap-to-Flip Edge Control */}
+          <button
+            type="button"
+            onClick={handleFlipPrev}
+            disabled={currentPage <= 1}
+            aria-label="Flip to previous page"
+            title="Tap to flip to previous page"
+            className={`hidden sm:flex fixed left-2 top-1/2 -translate-y-1/2 z-20 w-11 h-28 rounded-2xl items-center justify-center transition-all select-none ${
+              currentPage <= 1
+                ? 'opacity-15 cursor-not-allowed'
+                : 'bg-black/5 dark:bg-white/10 hover:bg-indigo-600 hover:text-white opacity-70 hover:opacity-100 shadow-sm'
+            }`}
           >
-            {/* Header info */}
-            <div className="mb-8 pb-4 border-b border-black/10 dark:border-white/10 flex items-center justify-between opacity-60 text-xs">
-              <span>{activeBook.title}</span>
-              <span>{currentChapterTitle}</span>
-            </div>
+            <ChevronLeft className="w-6 h-6" />
+          </button>
 
-            {/* Render Chapter Title */}
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight mb-6">
-              {currentChapter?.title || 'Chapter ' + currentPage}
-            </h1>
+          {/* Right Tap-to-Flip Edge Control */}
+          <button
+            type="button"
+            onClick={handleFlipNext}
+            disabled={currentPage >= totalPages}
+            aria-label="Flip to next page"
+            title="Tap to flip to next page"
+            className={`hidden sm:flex fixed right-2 top-1/2 -translate-y-1/2 z-20 w-11 h-28 rounded-2xl items-center justify-center transition-all select-none ${
+              currentPage >= totalPages
+                ? 'opacity-15 cursor-not-allowed'
+                : 'bg-black/5 dark:bg-white/10 hover:bg-indigo-600 hover:text-white opacity-70 hover:opacity-100 shadow-sm'
+            }`}
+          >
+            <ChevronRight className="w-6 h-6" />
+          </button>
 
-            {/* Chapter Body with Highlight Renderers */}
-            <div className="space-y-6 leading-relaxed text-justify">
-              {currentChapter?.content.split('\n\n').map((paragraph, pIdx) => (
-                <p key={pIdx} className="indent-4 sm:indent-8">
-                  {paragraph}
-                </p>
-              )) || (
-                <div className="space-y-4">
-                  <p>
-                    {activeBook.excerpt || activeBook.description}
-                  </p>
-                  <p>
-                    Continuing through page {currentPage} of {activeBook.title}. This digital edition is synchronized with the Smart Library database, supporting real-time bookmarks, study notes, and AI reading speed analytics.
-                  </p>
+          {/* Animated Page-Flip Book Content Container */}
+          <div className="w-full max-w-3xl flex-1" style={{ perspective: '1200px' }}>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={currentPage}
+                initial={{ opacity: 0, x: flipDirection * 55, rotateY: flipDirection * -8 }}
+                animate={{ opacity: 1, x: 0, rotateY: 0 }}
+                exit={{ opacity: 0, x: flipDirection * -55, rotateY: flipDirection * 8 }}
+                transition={{ duration: 0.25, ease: 'easeOut' }}
+                className={`w-full ${getFontFamily(font)}`}
+                style={{ fontSize: `${fontSize}px`, lineHeight: lineHeight }}
+              >
+                {/* Header info */}
+                <div className="mb-6 pb-4 border-b border-black/10 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 opacity-70 text-xs">
+                  <span>{activeBook.title}</span>
+                  <span>
+                    {activePageTitle} • Page {currentPage} of {totalPages}
+                  </span>
                 </div>
-              )}
-            </div>
+
+                {/* Live Voice / Flip Helper Banner */}
+                <div className="mb-6 px-3.5 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] font-sans">
+                  <span className="flex items-center gap-1.5 opacity-80">
+                    <Volume2 className={`w-3.5 h-3.5 ${isSpeechActive ? 'text-indigo-500 animate-bounce' : 'text-indigo-500'}`} />
+                    {isSpeechActive
+                      ? 'Speaking live — highlighted sentence is being read aloud'
+                      : 'Click any sentence or press "Listen Page" for live animated narration'}
+                  </span>
+                  {isNativePdfBook && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPdfView(true)}
+                      className="text-indigo-600 dark:text-indigo-400 font-bold hover:underline"
+                    >
+                      Open Full PDF Textbook →
+                    </button>
+                  )}
+                </div>
+
+                {/* Render Page / Chapter Title */}
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight mb-6">
+                  {activePageTitle}
+                </h1>
+
+                {pagesLoading ? (
+                  <div className="py-16 flex flex-col items-center justify-center gap-3 opacity-75 font-sans">
+                    <Loader2 className="w-7 h-7 animate-spin text-indigo-500" />
+                    <p className="text-sm font-semibold">Loading full book pages...</p>
+                  </div>
+                ) : (
+                  <div className="space-y-6 leading-relaxed text-justify">
+                    {paragraphItems.map((para, pIdx) => (
+                      <p key={pIdx} className="indent-4 sm:indent-8">
+                        {para.sentences.map((s) => {
+                          const isSpeakingThis =
+                            isSpeechActive && activeSpeechSentenceIndex === s.flatIdx;
+                          return (
+                            <span
+                              key={s.flatIdx}
+                              ref={isSpeakingThis ? activeSentenceElRef : undefined}
+                              onClick={() =>
+                                speakSentences(
+                                  pageSentences,
+                                  () => {
+                                    if (currentPage < totalPages) {
+                                      setFlipDirection(1);
+                                      nextPage();
+                                    }
+                                  },
+                                  s.flatIdx
+                                )
+                              }
+                              title="Click to read aloud from this sentence"
+                              className={`cursor-pointer rounded transition-all duration-300 ${
+                                isSpeakingThis
+                                  ? 'bg-amber-300/90 text-black px-1.5 py-0.5 rounded-md shadow-sm scale-[1.01] inline-block ring-2 ring-black/20 animate-pulse font-medium'
+                                  : 'hover:bg-indigo-500/10'
+                              }`}
+                            >
+                              {s.text}{' '}
+                            </span>
+                          );
+                        })}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </motion.div>
+            </AnimatePresence>
           </div>
 
           {/* Fixed Bottom Page Navigation Bar */}
           <div className="w-full max-w-2xl mt-8 pt-4 border-t border-black/10 dark:border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 select-none shrink-0">
             {/* Prev Button */}
             <button
-              onClick={prevPage}
+              onClick={handleFlipPrev}
               disabled={currentPage <= 1}
               className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all ${
                 currentPage <= 1
@@ -1037,7 +1238,12 @@ export const DigitalReader: React.FC = () => {
                 min={1}
                 max={totalPages}
                 value={currentPage}
-                onChange={(e) => goToPage(Number(e.target.value))}
+                onChange={(e) => {
+                  const target = Number(e.target.value);
+                  setFlipDirection(target >= currentPage ? 1 : -1);
+                  stopSpeech();
+                  goToPage(target);
+                }}
                 className="w-full accent-indigo-600 h-1.5 bg-black/10 dark:bg-white/20 rounded-lg cursor-pointer"
               />
               <span className="text-xs font-semibold text-indigo-500 shrink-0">
@@ -1047,7 +1253,7 @@ export const DigitalReader: React.FC = () => {
 
             {/* Next Button */}
             <button
-              onClick={nextPage}
+              onClick={handleFlipNext}
               disabled={currentPage >= totalPages}
               className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all ${
                 currentPage >= totalPages

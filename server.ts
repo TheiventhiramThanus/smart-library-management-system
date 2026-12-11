@@ -18,6 +18,7 @@ import {
   runAutomationSweep,
   studyRoomStore,
 } from "./src/services/smartFeaturesServer";
+import { generateBookPdfBuffer, getFullBookPages } from "./src/services/bookContentServer";
 
 function safeJsonParse<T>(val: any, fallback: T): T {
   if (typeof val !== 'string') return val ?? fallback;
@@ -143,6 +144,69 @@ async function startServer() {
     } catch (error) {
       console.error("Error fetching books:", error);
       res.status(500).json({ error: "Failed to fetch books" });
+    }
+  });
+
+  app.get("/api/books/:id/full-pages", async (req, res) => {
+    try {
+      const rows = await db.select().from(books).where(eq(books.id, req.params.id));
+      if (!rows || rows.length === 0) {
+        return res.status(404).json({ error: "Book not found" });
+      }
+      const b = rows[0];
+      const result = await getFullBookPages({
+        id: b.id,
+        title: b.title,
+        author: b.author || 'Unknown Author',
+        description: b.description,
+        digitalFileUrl: b.digitalFileUrl,
+        chapters: safeJsonParse(b.chapters, []),
+      });
+      res.json({
+        bookId: b.id,
+        title: b.title,
+        author: b.author,
+        totalPages: result.pages.length,
+        source: result.source,
+        isNativePdf: result.isNativePdf,
+        pdfDownloadUrl: `/api/books/${encodeURIComponent(b.id)}/download-pdf`,
+        pages: result.pages,
+      });
+    } catch (error) {
+      console.error("Full pages error:", error);
+      res.status(500).json({ error: "Failed to load full book pages" });
+    }
+  });
+
+  app.get("/api/books/:id/download-pdf", async (req, res) => {
+    try {
+      const rows = await db.select().from(books).where(eq(books.id, req.params.id));
+      if (!rows || rows.length === 0) {
+        return res.status(404).json({ error: "Book not found" });
+      }
+      const b = rows[0];
+      const { buffer, filename } = await generateBookPdfBuffer({
+        id: b.id,
+        title: b.title,
+        author: b.author || 'Unknown Author',
+        isbn: b.isbn,
+        category: b.category,
+        publisher: b.publisher,
+        publishYear: b.publishYear,
+        description: b.description,
+        digitalFileUrl: b.digitalFileUrl,
+        chapters: safeJsonParse(b.chapters, []),
+      });
+      const inline = req.query.inline === '1';
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `${inline ? 'inline' : 'attachment'}; filename="${filename}"`
+      );
+      res.send(buffer);
+    } catch (error) {
+      console.error("PDF download error:", error);
+      res.status(500).json({ error: "Failed to generate PDF download" });
     }
   });
 

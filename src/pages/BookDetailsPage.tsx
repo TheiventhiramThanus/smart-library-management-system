@@ -510,6 +510,17 @@ Whether evaluating empirical metrics or philosophical implications, the insights
                   {progressPercent > 0 ? `Resume Reading (${progressPercent}%)` : 'Read Online'}
                 </button>
 
+                {/* Download Full PDF */}
+                <a
+                  href={`/api/books/${encodeURIComponent(book.id)}/download-pdf`}
+                  download
+                  className="px-5 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-black border-2 border-black flex items-center gap-2 transition-all shadow-md"
+                  id="book-details-download-pdf-btn"
+                >
+                  <Download className="w-4 h-4" />
+                  Download PDF
+                </a>
+
                 {/* Sample Preview Trigger */}
                 <button
                   onClick={() => setActiveTab('preview')}
