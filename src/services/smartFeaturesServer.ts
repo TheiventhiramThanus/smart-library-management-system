@@ -248,28 +248,77 @@ Text:\n${excerpt}`;
     }
   }
 
-  // Structured deterministic study fallback when GEMINI_API_KEY is not configured
+  // Real extractive NLP summarization when GEMINI_API_KEY is not configured
+  const STOP_WORDS = new Set([
+    'the','and','for','that','this','with','are','from','your','have','will','been','were','they',
+    'their','them','into','about','more','than','then','when','what','which','while','where','also',
+    'just','over','only','some','such','most','very','each','many','much','both','does','must','even',
+    'other','could','would','should','there','these','those','because','through','between','before','after',
+  ]);
+
+  const rawWords = (excerpt.toLowerCase().match(/[a-z]{3,}/g) || []).filter((w) => !STOP_WORDS.has(w));
+  const freq: Record<string, number> = {};
+  for (const w of rawWords) freq[w] = (freq[w] || 0) + 1;
+  const keywords = Object.entries(freq)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([word]) => word);
+
   const sentences = excerpt
     .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 25);
+    .map((s) => s.replace(/\s+/g, ' ').trim())
+    .filter((s) => s.length > 22);
 
   if (mode === 'summarize') {
+    const scored = sentences.map((text, idx) => {
+      const tokens = (text.toLowerCase().match(/[a-z]{3,}/g) || []).filter((w) => !STOP_WORDS.has(w));
+      const score =
+        tokens.reduce((sum, w) => sum + (freq[w] || 0), 0) / Math.max(4, tokens.length) +
+        (idx === 0 ? 0.6 : 0);
+      return { text, idx, score };
+    });
+
+    const topSentences = scored
+      .sort((a, b) => b.score - a.score)
+      .slice(0, Math.min(3, Math.max(1, scored.length)))
+      .sort((a, b) => a.idx - b.idx)
+      .map((s) => s.text);
+
+    const summaryText =
+      topSentences.join(' ') ||
+      `${chapterTitle} introduces foundational principles and design trade-offs covered in ${bookTitle}.`;
+
+    const originalWords = excerpt.split(/\s+/).filter(Boolean).length;
+    const summaryWords = summaryText.split(/\s+/).filter(Boolean).length;
+    const compressionPercent =
+      originalWords > summaryWords
+        ? Math.round(((originalWords - summaryWords) / originalWords) * 100)
+        : 0;
+
     return {
-      mode: 'local-study-engine',
+      mode: 'local-nlp-summary',
       assistType: mode,
       data: {
-        summary:
-          sentences.slice(0, 2).join(' ') ||
-          `${chapterTitle} introduces foundational principles and design trade-offs covered in ${bookTitle}.`,
+        summary: summaryText,
         takeaways:
-          sentences.slice(0, 4).length > 0
-            ? sentences.slice(0, 4)
+          scored.slice(0, 4).map((s) => s.text).length > 0
+            ? scored
+                .sort((a, b) => b.score - a.score)
+                .slice(0, 4)
+                .sort((a, b) => a.idx - b.idx)
+                .map((s) => s.text)
             : [
                 `Core concepts introduced in ${chapterTitle}`,
                 'Practical trade-offs between reliability, clarity, and performance',
                 'Key terminology useful for midterm & viva preparation',
               ],
+        keywords,
+        stats: {
+          originalWords,
+          summaryWords,
+          compressionPercent,
+          readTimeSec: Math.max(10, Math.round((summaryWords / 3.2))),
+        },
       },
     };
   }

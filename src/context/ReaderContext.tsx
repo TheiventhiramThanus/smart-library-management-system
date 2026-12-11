@@ -17,6 +17,10 @@ interface ReaderContextType {
   marginWidth: number;
   isTwoPageMode: boolean;
   isSpeechActive: boolean;
+  isSpeechPaused: boolean;
+  speechRate: number;
+  selectedVoiceName: string;
+  availableVoices: SpeechSynthesisVoice[];
   timeSpentSeconds: number;
   currentWpm: number;
   openReader: (book: Book, startPage?: number) => void;
@@ -31,6 +35,12 @@ interface ReaderContextType {
   setMarginWidth: (width: number) => void;
   setIsTwoPageMode: (twoPage: boolean) => void;
   toggleSpeech: () => void;
+  speakText: (text: string) => void;
+  pauseSpeech: () => void;
+  resumeSpeech: () => void;
+  stopSpeech: () => void;
+  setSpeechRate: (rate: number) => void;
+  setSelectedVoiceName: (name: string) => void;
   addBookmark: (note?: string) => void;
   removeBookmark: (bookmarkId: string) => void;
   addHighlight: (text: string, color?: Highlight['color'], note?: string) => void;
@@ -62,6 +72,27 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [timeSpentSeconds, setTimeSpentSeconds] = useState<number>(0);
   const [currentWpm, setCurrentWpm] = useState<number>(240);
   const [isSpeechActive, setIsSpeechActive] = useState<boolean>(false);
+  const [isSpeechPaused, setIsSpeechPaused] = useState<boolean>(false);
+  const [speechRate, setSpeechRate] = useState<number>(1.0);
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceName, setSelectedVoiceName] = useState<string>('');
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const loadVoices = () => {
+      const voices = window.speechSynthesis.getVoices();
+      setAvailableVoices(voices);
+      if (!selectedVoiceName && voices.length > 0) {
+        const english = voices.find(v => v.lang.startsWith('en')) || voices[0];
+        setSelectedVoiceName(english.name);
+      }
+    };
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, [selectedVoiceName]);
 
   // Bookmarks and highlights
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
@@ -222,26 +253,63 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setHighlights(prev => prev.filter(h => h.id !== highlightId));
   };
 
+  const speakText = (textToRead: string) => {
+    if (!('speechSynthesis' in window)) {
+      alert('Text-to-speech is not supported in this browser.');
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(textToRead);
+    utterance.rate = speechRate;
+    utterance.pitch = 1.0;
+    const chosen = availableVoices.find(v => v.name === selectedVoiceName);
+    if (chosen) utterance.voice = chosen;
+    utterance.onend = () => {
+      setIsSpeechActive(false);
+      setIsSpeechPaused(false);
+    };
+    utterance.onerror = () => {
+      setIsSpeechActive(false);
+      setIsSpeechPaused(false);
+    };
+    window.speechSynthesis.speak(utterance);
+    setIsSpeechActive(true);
+    setIsSpeechPaused(false);
+  };
+
+  const pauseSpeech = () => {
+    if ('speechSynthesis' in window && window.speechSynthesis.speaking) {
+      window.speechSynthesis.pause();
+      setIsSpeechPaused(true);
+    }
+  };
+
+  const resumeSpeech = () => {
+    if ('speechSynthesis' in window && window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+      setIsSpeechPaused(false);
+    }
+  };
+
+  const stopSpeech = () => {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeechActive(false);
+    setIsSpeechPaused(false);
+  };
+
   const toggleSpeech = () => {
     if (!('speechSynthesis' in window)) {
       alert('Text-to-speech is not supported in this browser.');
       return;
     }
-
     if (isSpeechActive) {
-      window.speechSynthesis.cancel();
-      setIsSpeechActive(false);
+      stopSpeech();
     } else {
-      // Find current readable text
       const chap = activeBook?.chapters?.find(c => currentPage >= c.pageNumber) || activeBook?.chapters?.[0];
       const textToRead = chap ? `${chap.title}. ${chap.content}` : `${activeBook?.title}. ${activeBook?.description}`;
-      const utterance = new SpeechSynthesisUtterance(textToRead);
-      utterance.rate = 1.0;
-      utterance.pitch = 1.0;
-      utterance.onend = () => setIsSpeechActive(false);
-      utterance.onerror = () => setIsSpeechActive(false);
-      window.speechSynthesis.speak(utterance);
-      setIsSpeechActive(true);
+      speakText(textToRead);
     }
   };
 
@@ -259,6 +327,10 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         marginWidth,
         isTwoPageMode,
         isSpeechActive,
+        isSpeechPaused,
+        speechRate,
+        selectedVoiceName,
+        availableVoices,
         timeSpentSeconds,
         currentWpm,
         openReader,
@@ -273,6 +345,12 @@ export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setMarginWidth,
         setIsTwoPageMode,
         toggleSpeech,
+        speakText,
+        pauseSpeech,
+        resumeSpeech,
+        stopSpeech,
+        setSpeechRate,
+        setSelectedVoiceName,
         addBookmark,
         removeBookmark,
         addHighlight,

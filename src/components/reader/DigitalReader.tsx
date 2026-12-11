@@ -41,6 +41,10 @@ export const DigitalReader: React.FC = () => {
     marginWidth,
     isTwoPageMode,
     isSpeechActive,
+    isSpeechPaused,
+    speechRate,
+    selectedVoiceName,
+    availableVoices,
     timeSpentSeconds,
     currentWpm,
     closeReader,
@@ -54,6 +58,12 @@ export const DigitalReader: React.FC = () => {
     setMarginWidth,
     setIsTwoPageMode,
     toggleSpeech,
+    speakText,
+    pauseSpeech,
+    resumeSpeech,
+    stopSpeech,
+    setSpeechRate,
+    setSelectedVoiceName,
     addBookmark,
     removeBookmark,
     addHighlight,
@@ -351,6 +361,55 @@ export const DigitalReader: React.FC = () => {
       </header>
 
       {/* Main Reading Stage & Side Drawers */}
+      {isSpeechActive && (
+        <div className="px-4 py-2 bg-black text-white flex flex-wrap items-center justify-between gap-2 text-xs z-40">
+          <div className="flex items-center gap-2 font-bold">
+            <Volume2 className="w-4 h-4 animate-pulse" />
+            <span>{isSpeechPaused ? 'Narration Paused' : 'Reading Aloud'}</span>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {availableVoices.length > 0 && (
+              <select
+                value={selectedVoiceName}
+                onChange={(e) => setSelectedVoiceName(e.target.value)}
+                className="bg-white text-black rounded-lg px-2 py-1 text-[11px] font-bold max-w-[170px]"
+              >
+                {availableVoices.slice(0, 12).map((v) => (
+                  <option key={v.name} value={v.name}>
+                    {v.name} ({v.lang})
+                  </option>
+                ))}
+              </select>
+            )}
+            {[0.75, 1, 1.25, 1.5, 2].map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setSpeechRate(r)}
+                className={`px-2 py-1 rounded text-[10px] font-bold ${
+                  speechRate === r ? 'bg-white text-black' : 'bg-white/15 text-white'
+                }`}
+              >
+                {r}x
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={isSpeechPaused ? resumeSpeech : pauseSpeech}
+              className="px-2.5 py-1 rounded-lg bg-white text-black font-bold text-[11px]"
+            >
+              {isSpeechPaused ? 'Resume' : 'Pause'}
+            </button>
+            <button
+              type="button"
+              onClick={stopSpeech}
+              className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold text-[11px]"
+            >
+              Stop
+            </button>
+          </div>
+        </div>
+      )}
       <div className="flex-1 flex overflow-hidden relative">
         {/* Left Side Drawer: TOC / Search / Bookmarks / Highlights */}
         <AnimatePresence>
@@ -623,10 +682,35 @@ export const DigitalReader: React.FC = () => {
                       <div className="space-y-3">
                         {aiMode === 'summarize' && (
                           <>
-                            <div className="p-3 rounded-xl bg-black/5 border border-black/10 leading-relaxed">
-                              <strong className="block mb-1">Chapter Summary</strong>
+                            <div className="p-3 rounded-xl bg-black/5 border border-black/10 leading-relaxed space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <strong>Chapter Summary</strong>
+                                <button
+                                  type="button"
+                                  onClick={() => speakText(`${activeChapter?.title || ''}. ${aiPayload.summary}`)}
+                                  className="px-2 py-1 rounded-lg bg-black text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Volume2 className="w-3 h-3" /> Read Aloud
+                                </button>
+                              </div>
                               <p>{aiPayload.summary}</p>
+                              {aiPayload.stats && (
+                                <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-mono opacity-80">
+                                  <span>{aiPayload.stats.summaryWords}w / {aiPayload.stats.originalWords}w</span>
+                                  <span>• {aiPayload.stats.compressionPercent}% shorter</span>
+                                  <span>• ~{aiPayload.stats.readTimeSec}s read</span>
+                                </div>
+                              )}
                             </div>
+                            {Array.isArray(aiPayload.keywords) && aiPayload.keywords.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {aiPayload.keywords.map((kw: string, i: number) => (
+                                  <span key={i} className="px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-[10px] font-bold">
+                                    #{kw}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                             <div className="space-y-1.5">
                               <strong className="block">Key Takeaways</strong>
                               {(aiPayload.takeaways || []).map((t: string, idx: number) => (

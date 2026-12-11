@@ -47,6 +47,7 @@ export const DigitalReaderScreen: React.FC<DigitalReaderScreenProps> = ({ route 
   const [theme, setTheme] = useState<ReaderTheme>('light');
   const [fontSize, setFontSize] = useState(17);
   const [speaking, setSpeaking] = useState(false);
+  const [speechRate, setSpeechRate] = useState(1.0);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiMode, setAiMode] = useState<'summarize' | 'explain' | 'quiz' | 'flashcards'>('summarize');
   const [aiLoading, setAiLoading] = useState(false);
@@ -97,17 +98,23 @@ export const DigitalReaderScreen: React.FC<DigitalReaderScreenProps> = ({ route 
     (b) => b.bookId === book.id && b.chapterIndex === chapterIndex
   );
 
+  const speakPassage = (textToSpeak: string) => {
+    Speech.stop();
+    setSpeaking(true);
+    Speech.speak(textToSpeak, {
+      rate: speechRate,
+      onDone: () => setSpeaking(false),
+      onStopped: () => setSpeaking(false),
+      onError: () => setSpeaking(false),
+    });
+  };
+
   const toggleSpeech = () => {
     if (speaking) {
       Speech.stop();
       setSpeaking(false);
     } else {
-      setSpeaking(true);
-      Speech.speak(`${currentChapter.title}. ${currentChapter.content}`, {
-        onDone: () => setSpeaking(false),
-        onStopped: () => setSpeaking(false),
-        onError: () => setSpeaking(false),
-      });
+      speakPassage(`${currentChapter.title}. ${currentChapter.content}`);
     }
   };
 
@@ -188,6 +195,34 @@ export const DigitalReaderScreen: React.FC<DigitalReaderScreenProps> = ({ route 
           </TouchableOpacity>
         </View>
       </View>
+
+      {speaking && (
+        <View style={styles.audioBar}>
+          <Text style={styles.audioBarText}>Reading Aloud</Text>
+          <View style={styles.toolGroup}>
+            {[0.8, 1.0, 1.25, 1.5].map((r) => (
+              <TouchableOpacity
+                key={r}
+                onPress={() => setSpeechRate(r)}
+                style={[styles.rateChip, speechRate === r && styles.rateChipActive]}
+              >
+                <Text style={[styles.rateChipText, speechRate === r && { color: COLORS.black }]}>
+                  {r}x
+                </Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity
+              onPress={() => {
+                Speech.stop();
+                setSpeaking(false);
+              }}
+              style={styles.stopChip}
+            >
+              <Text style={styles.stopChipText}>Stop</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
 
       <ScrollView contentContainerStyle={styles.body}>
         <Text style={[styles.chapMeta, { color: themeColors.sub }]}>
@@ -273,9 +308,30 @@ export const DigitalReaderScreen: React.FC<DigitalReaderScreenProps> = ({ route 
             {!aiLoading && aiData && aiMode === 'summarize' && (
               <>
                 <View style={styles.aiCard}>
-                  <Text style={styles.aiCardTitle}>Summary</Text>
+                  <View style={styles.aiCardHeadRow}>
+                    <Text style={styles.aiCardTitle}>Summary</Text>
+                    <TouchableOpacity
+                      style={styles.listenBtn}
+                      onPress={() => speakPassage(`${currentChapter.title}. ${aiData.summary}`)}
+                    >
+                      <Ionicons name="volume-high" size={14} color={COLORS.white} />
+                      <Text style={styles.listenBtnText}>Listen</Text>
+                    </TouchableOpacity>
+                  </View>
                   <Text style={styles.aiText}>{aiData.summary}</Text>
+                  {aiData.stats && (
+                    <Text style={styles.aiEngine}>
+                      {aiData.stats.summaryWords}w / {aiData.stats.originalWords}w • {aiData.stats.compressionPercent}% shorter • ~{aiData.stats.readTimeSec}s
+                    </Text>
+                  )}
                 </View>
+                {Array.isArray(aiData.keywords) && aiData.keywords.length > 0 && (
+                  <View style={styles.kwRow}>
+                    {aiData.keywords.map((kw: string, i: number) => (
+                      <Text key={i} style={styles.kwChip}>#{kw}</Text>
+                    ))}
+                  </View>
+                )}
                 {(aiData.takeaways || []).map((t: string, i: number) => (
                   <View key={i} style={styles.aiCard}>
                     <Text style={styles.aiText}>• {t}</Text>
@@ -416,5 +472,52 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderSubtle,
     borderRadius: 10,
     padding: 9,
+  },
+  audioBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: COLORS.black,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  audioBarText: { color: COLORS.white, fontSize: 11, fontWeight: '800' },
+  rateChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  rateChipActive: { backgroundColor: COLORS.white },
+  rateChipText: { color: COLORS.white, fontSize: 10, fontWeight: '800' },
+  stopChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: COLORS.danger,
+  },
+  stopChipText: { color: COLORS.white, fontSize: 10, fontWeight: '800' },
+  aiCardHeadRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  listenBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.black,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  listenBtnText: { color: COLORS.white, fontSize: 11, fontWeight: '800' },
+  kwRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  kwChip: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.black,
+    backgroundColor: COLORS.slate100,
+    borderWidth: 1,
+    borderColor: COLORS.black,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
   },
 });

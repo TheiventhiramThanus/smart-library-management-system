@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Sparkles, Search, BookOpen, Star, ArrowRight, X, ThumbsUp, ThumbsDown, CheckCircle2 } from 'lucide-react';
+import { Sparkles, Search, BookOpen, Star, ArrowRight, X, ThumbsUp, ThumbsDown, CheckCircle2, Mic, MicOff } from 'lucide-react';
 import { useLibrary } from '../../context/LibraryContext';
 import { Book } from '../../types';
 import { motion, AnimatePresence } from 'motion/react';
@@ -27,7 +27,34 @@ export const AISmartSearchModal: React.FC<AISmartSearchModalProps> = ({ isOpen, 
   const [hasSearched, setHasSearched] = useState(false);
   const [aiResults, setAiResults] = useState<{ bookId: string; score: number; reason: string }[] | null>(null);
   const [aiEngineMode, setAiEngineMode] = useState<'gemini' | 'local-semantic' | null>(null);
+  const [isListening, setIsListening] = useState(false);
   const [feedbackGiven, setFeedbackGiven] = useState<Record<string, 'like' | 'dislike'>>({});
+
+  const handleVoiceSearch = () => {
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      showToast('Voice Search Unavailable', 'Use Chrome or Edge for real microphone voice search.', 'warning');
+      return;
+    }
+    const recognition = new SpeechRec();
+    recognition.lang = 'en-US';
+    recognition.interimResults = false;
+    setIsListening(true);
+    recognition.onresult = (event: any) => {
+      const transcript = event.results?.[0]?.[0]?.transcript || '';
+      if (transcript) {
+        setQuery(transcript);
+        handleExecuteSearch(transcript);
+      }
+      setIsListening(false);
+    };
+    recognition.onerror = () => {
+      setIsListening(false);
+      showToast('Voice Capture Failed', 'Please allow microphone access and try again.', 'error');
+    };
+    recognition.onend = () => setIsListening(false);
+    recognition.start();
+  };
 
   const localResults = useMemo(() => {
     if (!query.trim()) return [];
@@ -201,9 +228,19 @@ export const AISmartSearchModal: React.FC<AISmartSearchModalProps> = ({ isOpen, 
                   setHasSearched(false);
                 }}
                 placeholder="e.g. 'I need a beginner book on Python with clear code examples' or 'Cybersecurity labs'..."
-                className="w-full pl-12 pr-28 py-3.5 bg-white border-2 border-black rounded-xl text-sm font-bold text-black placeholder:text-black/50 focus:outline-none transition-all"
+                className="w-full pl-12 pr-40 py-3.5 bg-white border-2 border-black rounded-xl text-sm font-bold text-black placeholder:text-black/50 focus:outline-none transition-all"
                 autoFocus
               />
+              <button
+                type="button"
+                onClick={handleVoiceSearch}
+                title="Voice Search (Microphone)"
+                className={`absolute right-28 p-2 rounded-lg border border-black transition-all ${
+                  isListening ? 'bg-rose-600 text-white animate-pulse' : 'bg-white text-black hover:bg-slate-100'
+                }`}
+              >
+                {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              </button>
               <button
                 type="submit"
                 className="absolute right-2 px-4 py-2 bg-black hover:bg-slate-800 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 border border-black shadow-sm transition-all"
