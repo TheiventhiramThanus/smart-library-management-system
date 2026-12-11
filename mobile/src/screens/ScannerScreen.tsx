@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 import { useMobileApp } from '../context/MobileAppContext';
+import { checkInStudyRoomApi, lookupIsbnApi } from '../services/api';
 import { COLORS } from '../theme';
 
 interface ScannerScreenProps {
@@ -24,6 +25,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ navigation }) => {
     findBookByQueryOrIsbn,
     findMemberByBarcodeOrEmail,
     borrowBook,
+    addBook,
     members,
   } = useMobileApp();
 
@@ -37,6 +39,18 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ navigation }) => {
     const code = rawCode.trim();
     if (!code) return;
     setLastScannedCode(code);
+
+    if (code.toUpperCase().startsWith('SLM-ROOM')) {
+      checkInStudyRoomApi(code)
+        .then((r) =>
+          Alert.alert(
+            r.ok ? 'Seat Confirmed' : 'Check-In Notice',
+            r.ok ? `Checked into ${r.data.booking.roomName}.` : r.data.error || 'Booking not found.'
+          )
+        )
+        .catch(() => Alert.alert('Offline', 'Could not reach server for room check-in.'));
+      return;
+    }
 
     const book = findBookByQueryOrIsbn(code);
     if (book) {
@@ -71,6 +85,52 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ navigation }) => {
         'Member Verified',
         `${member.name} (${member.membershipId})\nActive Loans: ${member.activeLoansCount}/${member.maxLoanLimit}`
       );
+      return;
+    }
+
+    const digits = code.replace(/[^0-9Xx]/g, '');
+    if (digits.length === 10 || digits.length === 13) {
+      lookupIsbnApi(digits).then((info) => {
+        if (!info) {
+          Alert.alert('Not Found', `No book metadata found for ISBN ${digits}.`);
+          return;
+        }
+        const canAdd = currentUser?.role === 'librarian' || currentUser?.role === 'admin';
+        Alert.alert(
+          'Live ISBN Match',
+          `${info.title}\nby ${info.author}\n${info.publisher} (${info.publishYear}) • ${info.pages} pages\nSource: ${info.source}`,
+          canAdd
+            ? [
+                {
+                  text: 'Add to Catalog',
+                  onPress: async () => {
+                    await addBook({
+                      title: info.title,
+                      author: info.author,
+                      isbn: info.isbn,
+                      publisher: info.publisher,
+                      publishYear: info.publishYear,
+                      pages: info.pages,
+                      category: info.category,
+                      coverUrl: info.coverUrl,
+                      description: info.description,
+                      rating: 4.5,
+                      reviewCount: 0,
+                      isAvailable: true,
+                      availableCopies: 3,
+                      totalCopies: 3,
+                      format: 'physical',
+                      tags: [info.category],
+                      locationShelf: 'Main Stack A-1',
+                    });
+                    Alert.alert('Added', `"${info.title}" is now in the catalog.`);
+                  },
+                },
+                { text: 'Close', style: 'cancel' },
+              ]
+            : [{ text: 'OK' }]
+        );
+      });
       return;
     }
 
@@ -166,7 +226,9 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ navigation }) => {
             {[
               { label: 'DDIA ISBN', code: '978-1449373320' },
               { label: 'Clean Code ISBN', code: '978-0132350884' },
+              { label: 'Unknown ISBN (Live Fetch)', code: '9780596517748' },
               { label: 'Student Card', code: 'BC-MEM-1001' },
+              { label: 'Room QR', code: 'SLM-ROOM-3B' },
             ].map((sample) => (
               <TouchableOpacity
                 key={sample.code}

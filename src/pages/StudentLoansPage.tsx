@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLibrary } from '../context/LibraryContext';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import { DashboardWrapper } from '../components/layout/DashboardWrapper';
+import { SmartQrCode } from '../components/common/SmartQrCode';
+import { openPrintablePdfReceipt } from '../utils/receiptPdf';
 import {
   BookOpen,
   Clock,
@@ -20,7 +22,9 @@ import {
   QrCode,
   ArrowRight,
   Sparkles,
-  Info
+  Info,
+  CreditCard,
+  DoorOpen
 } from 'lucide-react';
 
 interface StudentLoansPageProps {
@@ -153,6 +157,99 @@ export const StudentLoansPage: React.FC<StudentLoansPageProps> = ({ navigate }) 
   const [searchQuery, setSearchQuery] = useState('');
   const [showSlipModal, setShowSlipModal] = useState<LoanItem | null>(null);
 
+  // Study Room QR Check-in & Sandbox Payment States
+  const [studyRooms, setStudyRooms] = useState<any[]>([]);
+  const [roomQrInput, setRoomQrInput] = useState('SLM-ROOM-3B');
+  const [showPayFineModal, setShowPayFineModal] = useState(false);
+  const [paymentGateway, setPaymentGateway] = useState<'Stripe Test Mode' | 'PayHere Sandbox'>('Stripe Test Mode');
+  const [cardLast4Input, setCardLast4Input] = useState('4242 4242 4242 4242');
+  const [fineBalance, setFineBalance] = useState(2.5);
+  const [lastReceipt, setLastReceipt] = useState<any | null>(null);
+  const [isPaying, setIsPaying] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/study-rooms')
+      .then(r => (r.ok ? r.json() : []))
+      .then(data => {
+        if (Array.isArray(data)) setStudyRooms(data);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleBookStudyRoom = async () => {
+    try {
+      const res = await fetch('/api/study-rooms/book', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomCode: 'SLM-ROOM-3B',
+          roomName: 'Collaborative Pod 3B (4-Seat)',
+          zone: 'Collaborative Hub (Floor 1)',
+          memberName: currentUser.name,
+          memberId: currentUser.membershipId,
+        }),
+      });
+      if (res.ok) {
+        const created = await res.json();
+        setStudyRooms(prev => [created, ...prev]);
+        showToast('Study Room Reserved', `Scan QR ${created.roomCode} within 15 mins to confirm seat.`, 'info');
+      }
+    } catch {
+      showToast('Booking Failed', 'Could not reserve study room.', 'error');
+    }
+  };
+
+  const handleStudyRoomQrCheckIn = async (codeOverride?: string) => {
+    const qrCode = (codeOverride || roomQrInput).trim();
+    if (!qrCode) return;
+    try {
+      const res = await fetch('/api/study-rooms/checkin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qrCode }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast('Check-In Notice', data.error || 'Booking expired or not found.', 'warning');
+      } else {
+        setStudyRooms(prev => prev.map(r => (r.id === data.booking.id ? data.booking : r)));
+        showToast('Seat Confirmed', `Checked into ${data.booking.roomName} via QR.`, 'success');
+      }
+    } catch {
+      showToast('Error', 'Failed to verify room QR code.', 'error');
+    }
+  };
+
+  const handleSandboxFinePay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsPaying(true);
+    try {
+      const res = await fetch('/api/fines/pay-sandbox', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          gateway: paymentGateway,
+          memberName: currentUser.name,
+          memberId: currentUser.membershipId,
+          amount: fineBalance,
+          cardNumber: cardLast4Input,
+          reason: 'Overdue Circulation Penalty',
+        }),
+      });
+      if (res.ok) {
+        const receipt = await res.json();
+        setLastReceipt(receipt);
+        setFineBalance(0);
+        setShowPayFineModal(false);
+        showToast('Payment Successful', `Receipt ${receipt.receiptNumber} generated via ${receipt.gateway}.`, 'success');
+      }
+    } catch {
+      showToast('Payment Error', 'Sandbox payment gateway unreachable.', 'error');
+    } finally {
+      setIsPaying(false);
+    }
+  };
+
   // Calculate stats
   const activeLoans = loans.filter(l => l.status === 'active');
   const reservedLoans = loans.filter(l => l.status === 'reserved');
@@ -282,14 +379,121 @@ export const StudentLoansPage: React.FC<StudentLoansPageProps> = ({ navigate }) 
           <div className="p-5 rounded-2xl bg-white border-2 border-black shadow-sm space-y-1">
             <div className="flex items-center justify-between text-black">
               <span className="text-xs font-black uppercase tracking-wider">Accrued Fines</span>
-              <ShieldCheck className="w-4 h-4" />
+              <CreditCard className="w-4 h-4" />
             </div>
             <div className="text-2xl sm:text-3xl font-black text-black">
-              $0.00
+              ${fineBalance.toFixed(2)}
             </div>
-            <p className="text-[11px] text-black font-bold">100% Clean Account</p>
+            {fineBalance > 0 ? (
+              <button
+                onClick={() => setShowPayFineModal(true)}
+                className="text-[11px] px-2.5 py-1 rounded-lg bg-black text-white font-black hover:bg-neutral-800 cursor-pointer"
+              >
+                Pay Fine (Sandbox)
+              </button>
+            ) : (
+              <p className="text-[11px] text-emerald-700 font-bold">Paid &amp; Cleared</p>
+            )}
           </div>
         </div>
+
+        {/* Smart Campus Strip: Scannable QR Pass + Study Room 15-Min QR Check-In */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Student QR Library Card */}
+          <div className="p-5 rounded-2xl bg-white border-2 border-black flex items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-black text-white">
+                Scannable QR Pass
+              </span>
+              <h3 className="text-base font-black text-black">{currentUser.name}</h3>
+              <p className="text-xs font-mono font-bold text-neutral-700">{currentUser.membershipId}</p>
+              <p className="text-[11px] text-neutral-600 font-medium">
+                Show this QR at Librarian Desk or Mobile Scanner for instant check-in/out.
+              </p>
+            </div>
+            <SmartQrCode value={`SLM-MEM:${currentUser.membershipId}:${currentUser.email}`} size={96} />
+          </div>
+
+          {/* Study Room QR Check-In */}
+          <div className="p-5 rounded-2xl bg-white border-2 border-black space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-slate-100 border border-black">
+                  15-Min Auto-Cancel Window
+                </span>
+                <h3 className="text-base font-black text-black mt-1">Study Room QR Check-In</h3>
+              </div>
+              <button
+                type="button"
+                onClick={handleBookStudyRoom}
+                className="px-3 py-1.5 rounded-xl bg-black text-white text-xs font-black hover:bg-neutral-800 cursor-pointer"
+              >
+                + Book Pod 3B
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={roomQrInput}
+                onChange={(e) => setRoomQrInput(e.target.value)}
+                placeholder="Enter / scan room QR (e.g. SLM-ROOM-3B)"
+                className="flex-1 px-3 py-2 rounded-xl border-2 border-black text-xs font-mono font-bold"
+              />
+              <button
+                type="button"
+                onClick={() => handleStudyRoomQrCheckIn()}
+                className="px-3.5 py-2 rounded-xl border-2 border-black bg-white hover:bg-black hover:text-white text-xs font-black flex items-center gap-1 cursor-pointer"
+              >
+                <DoorOpen className="w-3.5 h-3.5" />
+                <span>Check In</span>
+              </button>
+            </div>
+
+            {studyRooms.slice(0, 2).map((room) => (
+              <div key={room.id} className="flex items-center justify-between text-[11px] p-2 rounded-xl bg-slate-50 border border-black/20 font-bold">
+                <span>{room.roomName} ({room.roomCode})</span>
+                <span className={`px-2 py-0.5 rounded uppercase text-[10px] ${
+                  room.status === 'checked_in'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : room.status === 'auto_cancelled'
+                    ? 'bg-rose-100 text-rose-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}>
+                  {room.status.replace('_', ' ')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {lastReceipt && (
+          <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-black flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs font-bold">
+              <span className="font-black">Last Payment Receipt: #{lastReceipt.receiptNumber}</span> • ${Number(lastReceipt.amount).toFixed(2)} via {lastReceipt.gateway} ({lastReceipt.transactionId})
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                openPrintablePdfReceipt({
+                  title: 'Official Library Fine Payment Receipt',
+                  receiptNumber: lastReceipt.receiptNumber,
+                  transactionId: lastReceipt.transactionId,
+                  memberName: lastReceipt.memberName,
+                  memberId: lastReceipt.memberId,
+                  itemLabel: lastReceipt.reason,
+                  amount: `$${Number(lastReceipt.amount).toFixed(2)} USD`,
+                  gateway: `${lastReceipt.gateway} (•••• ${lastReceipt.cardLast4})`,
+                  status: 'PAID',
+                  dateStr: new Date(lastReceipt.paidAt).toLocaleString(),
+                })
+              }
+              className="px-3.5 py-1.5 rounded-xl bg-black text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" /> Download PDF Receipt
+            </button>
+          </div>
+        )}
 
         {/* Toolbar & Filters */}
         <div className="space-y-4">
@@ -513,8 +717,8 @@ export const StudentLoansPage: React.FC<StudentLoansPageProps> = ({ navigate }) 
                   <h4 className="text-xl font-black mt-1">Official Circulation Slip</h4>
                   <p className="text-xs font-mono font-bold">Transaction #: TXN-2026-{showSlipModal.id.toUpperCase()}</p>
                 </div>
-                <div className="p-2 border-2 border-black rounded-xl">
-                  <QrCode className="w-10 h-10" />
+                <div className="p-1.5 border-2 border-black rounded-xl">
+                  <SmartQrCode value={`SLM-SLIP:${showSlipModal.id}:${currentUser.membershipId}`} size={64} />
                 </div>
               </div>
 
@@ -570,8 +774,17 @@ export const StudentLoansPage: React.FC<StudentLoansPageProps> = ({ navigate }) 
                 <button
                   type="button"
                   onClick={() => {
-                    showToast('Slip Downloaded', 'PDF Circulation Slip saved to your downloads.', 'success');
-                    setShowSlipModal(null);
+                    openPrintablePdfReceipt({
+                      title: 'Official Circulation Slip',
+                      receiptNumber: `TXN-2026-${showSlipModal.id.toUpperCase()}`,
+                      memberName: currentUser.name,
+                      memberId: currentUser.membershipId,
+                      itemLabel: `${showSlipModal.title} (${showSlipModal.callNumber})`,
+                      status: showSlipModal.status.toUpperCase(),
+                      dateStr: `Borrowed: ${showSlipModal.borrowDate} | Due: ${showSlipModal.dueDate}`,
+                      extraNotes: showSlipModal.pickupLocation || 'Digital Lending Access',
+                    });
+                    showToast('Receipt Opened', 'Print or Save as PDF from the receipt window.', 'success');
                   }}
                   className="px-5 py-2.5 rounded-xl bg-black text-white text-xs font-black hover:bg-slate-800 border-2 border-black flex items-center gap-1.5 cursor-pointer shadow-md"
                 >
@@ -580,6 +793,60 @@ export const StudentLoansPage: React.FC<StudentLoansPageProps> = ({ navigate }) 
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Sandbox Online Fine Payment Modal */}
+        {showPayFineModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+            <form
+              onSubmit={handleSandboxFinePay}
+              className="bg-white border-2 border-black rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 text-black"
+            >
+              <h3 className="text-lg font-black">Sandbox Online Fine Payment</h3>
+              <p className="text-xs text-neutral-600 font-bold">
+                Total Due: ${fineBalance.toFixed(2)} USD • Test mode (no real money charged)
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {(['Stripe Test Mode', 'PayHere Sandbox'] as const).map(gw => (
+                  <button
+                    type="button"
+                    key={gw}
+                    onClick={() => setPaymentGateway(gw)}
+                    className={`py-2.5 px-3 rounded-xl border-2 border-black text-xs font-black ${
+                      paymentGateway === gw ? 'bg-black text-white' : 'bg-white text-black'
+                    }`}
+                  >
+                    {gw}
+                  </button>
+                ))}
+              </div>
+              <div>
+                <label className="text-xs font-black block mb-1">Test Card Number</label>
+                <input
+                  type="text"
+                  value={cardLast4Input}
+                  onChange={e => setCardLast4Input(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border-2 border-black text-xs font-mono font-bold"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPayFineModal(false)}
+                  className="px-4 py-2 rounded-xl border-2 border-black text-xs font-black"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isPaying}
+                  className="px-5 py-2 rounded-xl bg-black text-white text-xs font-black"
+                >
+                  {isPaying ? 'Processing...' : `Pay $${fineBalance.toFixed(2)} Now`}
+                </button>
+              </div>
+            </form>
           </div>
         )}
       </div>

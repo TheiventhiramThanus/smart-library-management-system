@@ -8,6 +8,15 @@ import { db } from "./src/db/index";
 import { books, authors, categories, digitalResources, reviews, borrowRecords, userLibrary, users } from "./src/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { seedDatabase } from "./src/db/seed";
+import {
+  lastAutomationRun,
+  lookupBookByIsbn,
+  paymentReceiptsStore,
+  runAiReaderAssist,
+  runAiSemanticSearch,
+  runAutomationSweep,
+  studyRoomStore,
+} from "./src/services/smartFeaturesServer";
 
 function safeJsonParse<T>(val: any, fallback: T): T {
   if (typeof val !== 'string') return val ?? fallback;
@@ -528,6 +537,193 @@ async function startServer() {
       res.status(500).json({ error: "Failed to fetch users" });
     }
   });
+
+  // 8. Real Gemini AI Semantic Search & Reader Assistant APIs
+  app.post("/api/ai/search", async (req, res) => {
+    try {
+      const query = String(req.body?.query || "").trim();
+      if (!query) {
+        return res.status(400).json({ error: "Query is required" });
+      }
+      let catalog = Array.isArray(req.body?.books) ? req.body.books : [];
+      if (catalog.length === 0) {
+        try {
+          const rows = await db.select().from(books);
+          catalog = rows.map(b => ({
+            ...b,
+            tags: safeJsonParse(b.tags, []),
+          }));
+        } catch {
+          // If DB is offline, client-provided catalog is used
+        }
+      }
+      const result = await runAiSemanticSearch(query, catalog);
+      res.json(result);
+    } catch (error) {
+      console.error("AI search error:", error);
+      res.status(500).json({ error: "Failed to execute AI search" });
+    }
+  });
+
+  app.post("/api/ai/reader-assist", async (req, res) => {
+    try {
+      const { bookTitle, chapterTitle, content, mode } = req.body || {};
+      if (!bookTitle || !mode) {
+        return res.status(400).json({ error: "bookTitle and mode are required" });
+      }
+      const result = await runAiReaderAssist({
+        bookTitle: String(bookTitle),
+        chapterTitle: String(chapterTitle || "Current Chapter"),
+        content: String(content || ""),
+        mode: mode as any,
+      });
+      res.json(result);
+    } catch (error) {
+      console.error("AI reader assist error:", error);
+      res.status(500).json({ error: "Failed to generate reading assistance" });
+    }
+  });
+
+  // 9. Live Physical Book ISBN Auto-Fetch (OpenLibrary + Google Books)
+  app.get("/api/isbn/:isbn", async (req, res) => {
+    try {
+      const bookData = await lookupBookByIsbn(req.params.isbn);
+      if (!bookData) {
+        return res.status(404).json({ error: "No book metadata found for this ISBN" });
+      }
+      res.json(bookData);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || "ISBN lookup failed" });
+    }
+  });
+
+  // 10. Study Room QR Check-In & 15-Minute Auto-Cancel Endpoints
+  app.get("/api/study-rooms", (req, res) => {
+    runAutomationSweep([]);
+    res.json(studyRoomStore);
+  });
+
+  app.post("/api/study-rooms/book", (req, res) => {
+    const { roomCode, roomName, zone, memberName, memberId } = req.body || {};
+    const now = Date.now();
+    const record = {
+      id: `SR-${Math.floor(200 + Math.random() * 800)}`,
+      roomCode: String(roomCode || "SLM-ROOM-3B"),
+      roomName: String(roomName || "Collaborative Pod 3B"),
+      zone: String(zone || "Collaborative Hub (Floor 1)"),
+      memberName: String(memberName || "Alex Morgan"),
+      memberId: String(memberId || "LIB-STU-2024-8841"),
+      bookedAt: new Date(now).toISOString(),
+      checkInDeadline: new Date(now + 15 * 60000).toISOString(),
+      status: "pending_checkin" as const,
+    };
+    studyRoomStore.unshift(record);
+    res.json(record);
+  });
+
+  app.post("/api/study-rooms/checkin", (req, res) => {
+    const code = String(req.body?.qrCode || req.body?.roomCode || "").trim().toUpperCase();
+    const bookingId = String(req.body?.bookingId || "").trim();
+    runAutomationSweep([]);
+
+    const target = studyRoomStore.find(
+      r =>
+        (bookingId && r.id === bookingId) ||
+        (code && r.roomCode.toUpperCase() === code && r.status === "pending_checkin") ||
+        (code && r.id.toUpperCase() === code)
+    );
+
+    if (!target) {
+      return res.status(404).json({ error: `No active booking found for QR code "${code || bookingId}".` });
+    }
+    if (target.status === "auto_cancelled") {
+      return res.status(409).json({
+        error: `Booking ${target.id} was auto-cancelled because the 15-minute check-in window expired.`,
+      });
+    }
+
+    target.status = "checked_in";
+    target.checkedInAt = new Date().toISOString();
+    res.json({ success: true, booking: target });
+  });
+
+  // 11. Sandbox Online Fine Payment (Stripe / PayHere Test Mode) + Receipts
+  app.post("/api/fines/pay-sandbox", (req, res) => {
+    const {
+      gateway = "Stripe Test Mode",
+      memberName = "Alex Morgan",
+      memberId = "LIB-STU-2024-8841",
+      amount = 2.0,
+      cardNumber = "4242",
+      reason = "Overdue Book Fine",
+    } = req.body || {};
+
+    const cleanDigits = String(cardNumber).replace(/\D/g, "");
+    const receipt = {
+      receiptNumber: `RCP-${Math.floor(100000 + Math.random() * 900000)}`,
+      transactionId: `TXN-${gateway.startsWith("PayHere") ? "PH" : "STR"}-${Date.now().toString().slice(-6)}`,
+      gateway: gateway as "Stripe Test Mode" | "PayHere Sandbox",
+      memberName: String(memberName),
+      memberId: String(memberId),
+      amount: Number(amount) || 2.0,
+      currency: "USD",
+      cardLast4: cleanDigits.slice(-4) || "4242",
+      paidAt: new Date().toISOString(),
+      reason: String(reason),
+      status: "PAID" as const,
+    };
+
+    paymentReceiptsStore.unshift(receipt);
+    res.json(receipt);
+  });
+
+  app.get("/api/fines/receipts", (req, res) => {
+    res.json(paymentReceiptsStore);
+  });
+
+  // 12. Automated Overdue Fine & 2-Day Due Reminder Cron Endpoint
+  app.post("/api/automation/run-checks", async (req, res) => {
+    let records = Array.isArray(req.body?.borrowRecords) ? req.body.borrowRecords : [];
+    if (records.length === 0) {
+      try {
+        const dbRows = await db.select().from(borrowRecords);
+        records = dbRows.map(br => ({
+          id: br.recordId || `br-${br.id}`,
+          bookTitle: br.bookTitle || "Library Volume",
+          userName: br.userName || "Library Reader",
+          userEmail: br.userEmail || "reader@university.edu",
+          dueDate: br.dueDate ? new Date(br.dueDate).toISOString() : new Date().toISOString(),
+          status: br.status || "active",
+        }));
+      } catch {
+        // DB offline: client supplies active records or uses empty list
+      }
+    }
+    const result = runAutomationSweep(records);
+    res.json(result);
+  });
+
+  app.get("/api/automation/status", (req, res) => {
+    res.json(lastAutomationRun);
+  });
+
+  // Background 60-second automation sweep (study room 15-min timeout & overdue checks)
+  setInterval(async () => {
+    try {
+      const dbRows = await db.select().from(borrowRecords).limit(100);
+      const mapped = dbRows.map(br => ({
+        id: br.recordId || `br-${br.id}`,
+        bookTitle: br.bookTitle || "Library Volume",
+        userName: br.userName || "Library Reader",
+        userEmail: br.userEmail || "reader@university.edu",
+        dueDate: br.dueDate ? new Date(br.dueDate).toISOString() : new Date().toISOString(),
+        status: br.status || "active",
+      }));
+      runAutomationSweep(mapped);
+    } catch {
+      runAutomationSweep([]);
+    }
+  }, 60000);
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {

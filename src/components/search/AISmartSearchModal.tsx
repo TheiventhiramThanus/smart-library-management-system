@@ -25,9 +25,11 @@ export const AISmartSearchModal: React.FC<AISmartSearchModalProps> = ({ isOpen, 
   const [query, setQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
+  const [aiResults, setAiResults] = useState<{ bookId: string; score: number; reason: string }[] | null>(null);
+  const [aiEngineMode, setAiEngineMode] = useState<'gemini' | 'local-semantic' | null>(null);
   const [feedbackGiven, setFeedbackGiven] = useState<Record<string, 'like' | 'dislike'>>({});
 
-  const searchResults = useMemo(() => {
+  const localResults = useMemo(() => {
     if (!query.trim()) return [];
 
     const lower = query.toLowerCase();
@@ -97,16 +99,45 @@ export const AISmartSearchModal: React.FC<AISmartSearchModalProps> = ({ isOpen, 
       .sort((a, b) => b.score - a.score);
   }, [query, books]);
 
-  const handleExecuteSearch = (promptToUse?: string) => {
+  const searchResults = useMemo(() => {
+    if (aiResults && aiResults.length > 0 && hasSearched) {
+      const mapped = aiResults
+        .map(item => {
+          const book = books.find(b => b.id === item.bookId);
+          return book ? { book, score: item.score, why: item.reason } : null;
+        })
+        .filter((x): x is { book: Book; score: number; why: string } => Boolean(x));
+      if (mapped.length > 0) return mapped;
+    }
+    return localResults;
+  }, [aiResults, hasSearched, books, localResults]);
+
+  const handleExecuteSearch = async (promptToUse?: string) => {
     const text = promptToUse || query;
     if (!text.trim()) return;
     if (promptToUse) setQuery(promptToUse);
 
     setIsSearching(true);
-    setTimeout(() => {
+    try {
+      const res = await fetch('/api/ai/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: text, books }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAiResults(Array.isArray(data.results) ? data.results : null);
+        setAiEngineMode(data.mode || 'local-semantic');
+      } else {
+        setAiResults(null);
+      }
+    } catch {
+      setAiResults(null);
+      setAiEngineMode('local-semantic');
+    } finally {
       setIsSearching(false);
       setHasSearched(true);
-    }, 450);
+    }
   };
 
   const handleFeedback = (bookId: string, type: 'like' | 'dislike') => {
@@ -221,7 +252,7 @@ export const AISmartSearchModal: React.FC<AISmartSearchModalProps> = ({ isOpen, 
                     Found {searchResults.length} Highly Relevant Books
                   </p>
                   <span className="text-xs text-black font-bold underline">
-                    Sorted by AI Match Score
+                    {aiEngineMode === 'gemini' ? 'Powered by Gemini AI' : 'Sorted by Semantic Match Score'}
                   </span>
                 </div>
 

@@ -822,6 +822,383 @@ Tip 2: Think! About Your Work. Turn off the autopilot and take control.`
         content: `Why did wealth and power become distributed as they now are, rather than in some other way? Differences between peoples’ environments, not biological differences, dictated historical trajectories.`
       }
     ]
+  },
+  {
+    id: 'book-25',
+    title: 'Introduction to Algorithms (CLRS, 4th Edition)',
+    author: 'Thomas H. Cormen, Charles E. Leiserson, Ronald L. Rivest & Clifford Stein',
+    authorBio: 'Leading computer science professors from Dartmouth College, MIT, and Columbia University.',
+    isbn: '978-0262046305',
+    publisher: 'MIT Press',
+    publishYear: 2022,
+    pages: 1312,
+    language: 'English',
+    category: 'Programming',
+    tags: ['Algorithms', 'Data Structures', 'Graph Theory', 'Dynamic Programming', 'Computer Science'],
+    coverUrl: 'https://images.unsplash.com/photo-1515879218367-8466d910aaa4?auto=format&fit=crop&w=800&q=80',
+    description: 'The authoritative comprehensive textbook covering asymptotic notation, sorting, data structures, dynamic programming, greedy algorithms, graph algorithms, and NP-completeness.',
+    rating: 4.9,
+    reviewCount: 1120,
+    isAvailable: true,
+    availableCopies: 7,
+    totalCopies: 10,
+    format: 'physical',
+    isFeatured: true,
+    difficulty: 'Advanced',
+    locationShelf: 'CS-Alg-01A',
+    chapters: [
+      {
+        id: 'chap-clrs-1',
+        title: 'Chapter 1: The Role of Algorithms in Computing',
+        pageNumber: 1,
+        content: 'An algorithm is any well-defined computational procedure that takes some value, or set of values, as input and produces some value, or set of values, as output. Algorithms are the core technology behind modern computing systems.'
+      }
+    ]
+  },
+  {
+    id: 'book-26',
+    title: 'Design Patterns: Elements of Reusable Object-Oriented Software',
+    author: 'Erich Gamma, Richard Helm, Ralph Johnson & John Vlissides',
+    authorBio: 'Collectively known as the Gang of Four, pioneers in object-oriented software engineering.',
+    isbn: '978-0201633610',
+    publisher: 'Addison-Wesley Professional',
+    publishYear: 1994,
+    pages: 395,
+    language: 'English',
+    category: 'Programming',
+    tags: ['Design Patterns', 'OOP', 'Software Architecture', 'Engineering'],
+    coverUrl: 'https://images.unsplash.com/photo-1555066931-4365d14bab8c?auto=format&fit=crop&w=800&q=80',
+    description: 'The classic catalog of 23 creational, structural, and behavioral software design patterns that enable flexible, maintainable, and reusable object-oriented systems.',
+    rating: 4.8,
+    reviewCount: 940,
+    isAvailable: true,
+    availableCopies: 5,
+    totalCopies: 8,
+    format: 'ebook',
+    difficulty: 'Intermediate',
+    locationShelf: 'CS-Arch-02B',
+    chapters: [
+      {
+        id: 'chap-gof-1',
+        title: 'Chapter 1: Introduction to Design Patterns',
+        pageNumber: 1,
+        content: 'Designing object-oriented software is hard, and designing reusable object-oriented software is even harder. Favor object composition over class inheritance and program to an interface, not an implementation.'
+      }
+    ]
+  },
+  {
+    id: 'book-27',
+    title: 'Deep Learning',
+    author: 'Ian Goodfellow, Yoshua Bengio & Aaron Courville',
+    authorBio: 'Renowned AI researchers and Turing Award laureate Yoshua Bengio.',
+    isbn: '978-0262035613',
+    publisher: 'MIT Press',
+    publishYear: 2016,
+    pages: 800,
+    language: 'English',
+    category: 'Technology',
+    tags: ['Deep Learning', 'Neural Networks', 'AI', 'Machine Learning', 'Math'],
+    coverUrl: 'https://images.unsplash.com/photo-1620712943543-bcc4688e7485?auto=format&fit=crop&w=800&q=80',
+    description: 'Foundational mathematical and conceptual introduction to deep feedforward networks, convolutional networks, sequence modeling, optimization, and representation learning.',
+    rating: 4.85,
+    reviewCount: 780,
+    isAvailable: true,
+    availableCopies: 4,
+    totalCopies: 6,
+    format: 'pdf',
+    isFeatured: true,
+    difficulty: 'Advanced',
+    locationShelf: 'AI-ML-03A',
+    chapters: [
+      {
+        id: 'chap-dl-1',
+        title: 'Chapter 1: Introduction to Deep Learning',
+        pageNumber: 1,
+        content: 'The true challenge to artificial intelligence proved to be solving tasks that are easy for people to perform but hard for people to describe formally. Deep learning solves this central problem in representation learning.'
+      }
+    ]
+  },
+  {
+    id: 'book-28',
+    title: 'Database System Concepts (7th Edition)',
+    author: 'Abraham Silberschatz, Henry F. Korth & S. Sudarshan',
+    authorBio: 'Professors of Computer Science at Yale University, Lehigh University, and IIT Bombay.',
+    isbn: '978-0078022159',
+    publisher: 'McGraw-Hill Education',
+    publishYear: 2019,
+    pages: 1376,
+    language: 'English',
+    category: 'Technology',
+    tags: ['Databases', 'SQL', 'Transactions', 'Normalization', 'Indexing'],
+    coverUrl: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?auto=format&fit=crop&w=800&q=80',
+    description: 'Standard university textbook covering relational models, SQL, ER design, query optimization, transaction concurrency control, recovery, and distributed databases.',
+    rating: 4.75,
+    reviewCount: 640,
+    isAvailable: true,
+    availableCopies: 9,
+    totalCopies: 12,
+    format: 'physical',
+    difficulty: 'Intermediate',
+    locationShelf: 'CS-DB-01C',
+    chapters: [
+      {
+        id: 'chap-db-1',
+        title: 'Chapter 1: Database Systems Overview',
+        pageNumber: 1,
+        content: 'A database-management system (DBMS) is a collection of interrelated data and a set of programs to access those data. Its primary goal is to store and retrieve database information conveniently and efficiently.'
+      }
+    ]
+  },
+  {
+    id: 'book-29',
+    title: 'Operating System Concepts (10th Edition)',
+    author: 'Abraham Silberschatz, Peter Baer Galvin & Greg Gagne',
+    authorBio: 'Distinguished authors of the classic Dinosaur Book on operating systems.',
+    isbn: '978-1119456339',
+    publisher: 'Wiley',
+    publishYear: 2018,
+    pages: 1040,
+    language: 'English',
+    category: 'Engineering',
+    tags: ['Operating Systems', 'Processes', 'Memory Management', 'Concurrency', 'Linux'],
+    coverUrl: 'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=800&q=80',
+    description: 'Explains OS architecture, process scheduling, deadlocks, virtual memory, file systems, I/O subsystems, and security across modern Linux, Windows, and mobile kernels.',
+    rating: 4.72,
+    reviewCount: 530,
+    isAvailable: true,
+    availableCopies: 6,
+    totalCopies: 8,
+    format: 'physical',
+    difficulty: 'Intermediate',
+    locationShelf: 'ENG-OS-02A',
+    chapters: [
+      {
+        id: 'chap-os-1',
+        title: 'Chapter 1: What Operating Systems Do',
+        pageNumber: 1,
+        content: 'An operating system manages computer hardware, provides a basis for application programs, and acts as an intermediary between the computer user and the hardware.'
+      }
+    ]
+  },
+  {
+    id: 'book-30',
+    title: 'Computer Networking: A Top-Down Approach (8th Edition)',
+    author: 'James F. Kurose & Keith W. Ross',
+    authorBio: 'Professors at UMass Amherst and NYU Abu Dhabi specializing in internet protocols.',
+    isbn: '978-0136681557',
+    publisher: 'Pearson',
+    publishYear: 2021,
+    pages: 800,
+    language: 'English',
+    category: 'Technology',
+    tags: ['Networking', 'TCP/IP', 'HTTP', 'DNS', 'Security'],
+    coverUrl: 'https://images.unsplash.com/photo-1544197151-b959a5848b0c?auto=format&fit=crop&w=800&q=80',
+    description: 'Accessible top-down journey through application layer (HTTP, DNS), transport (TCP/UDP), network routing (IP, BGP), link layer, wireless networks, and cybersecurity.',
+    rating: 4.82,
+    reviewCount: 615,
+    isAvailable: true,
+    availableCopies: 8,
+    totalCopies: 10,
+    format: 'ebook',
+    difficulty: 'Intermediate',
+    locationShelf: 'NET-Top-01',
+    chapters: [
+      {
+        id: 'chap-net-1',
+        title: 'Chapter 1: Computer Networks and the Internet',
+        pageNumber: 1,
+        content: 'The Internet is a vast computer network connecting billions of computing devices throughout the world through communication links and packet switches.'
+      }
+    ]
+  },
+  {
+    id: 'book-31',
+    title: 'Clean Architecture: A Craftsman’s Guide to Software Structure',
+    author: 'Robert C. Martin',
+    authorBio: 'Software engineer, author, and co-author of the Agile Manifesto.',
+    isbn: '978-0134494166',
+    publisher: 'Pearson',
+    publishYear: 2017,
+    pages: 432,
+    language: 'English',
+    category: 'Programming',
+    tags: ['Clean Architecture', 'SOLID', 'Software Design', 'Microservices'],
+    coverUrl: 'https://images.unsplash.com/photo-1532012164546-f432f2e3777a?auto=format&fit=crop&w=800&q=80',
+    description: 'Practical universal rules of software architecture including SOLID principles, component cohesion, boundary isolation, and keeping business rules independent of frameworks and databases.',
+    rating: 4.84,
+    reviewCount: 820,
+    isAvailable: true,
+    availableCopies: 10,
+    totalCopies: 12,
+    format: 'ebook',
+    isTrending: true,
+    difficulty: 'Intermediate',
+    locationShelf: 'CS-Arch-01A',
+    chapters: [
+      {
+        id: 'chap-ca-1',
+        title: 'Chapter 1: What Is Design and Architecture?',
+        pageNumber: 1,
+        content: 'The goal of software architecture is to minimize the human resources required to build and maintain the required system.'
+      }
+    ]
+  },
+  {
+    id: 'book-32',
+    title: 'Deep Work: Rules for Focused Success in a Distracted World',
+    author: 'Cal Newport',
+    authorBio: 'Associate Professor of Computer Science at Georgetown University and author.',
+    isbn: '978-1455586691',
+    publisher: 'Grand Central Publishing',
+    publishYear: 2016,
+    pages: 304,
+    language: 'English',
+    category: 'Education',
+    tags: ['Focus', 'Productivity', 'Study Skills', 'Self-Growth'],
+    coverUrl: 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?auto=format&fit=crop&w=800&q=80',
+    description: 'A practical framework for cultivating deep, distraction-free concentration to master hard academic and creative skills rapidly.',
+    rating: 4.78,
+    reviewCount: 950,
+    isAvailable: true,
+    availableCopies: 7,
+    totalCopies: 9,
+    format: 'ebook',
+    isTrending: true,
+    difficulty: 'Beginner',
+    locationShelf: 'EDU-Focus-02',
+    chapters: [
+      {
+        id: 'chap-dw-1',
+        title: 'Chapter 1: Deep Work Is Valuable',
+        pageNumber: 1,
+        content: 'To remain valuable in our economy, you must master the art of quickly learning complicated things. This task requires deep work.'
+      }
+    ]
+  },
+  {
+    id: 'book-33',
+    title: 'A Brief History of Time',
+    author: 'Stephen Hawking',
+    authorBio: 'Theoretical physicist, cosmologist, and Director of Research at Cambridge.',
+    isbn: '978-0553380163',
+    publisher: 'Bantam Books',
+    publishYear: 1998,
+    pages: 212,
+    language: 'English',
+    category: 'Science',
+    tags: ['Physics', 'Cosmology', 'Black Holes', 'Quantum Mechanics', 'Space'],
+    coverUrl: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=800&q=80',
+    description: 'A landmark journey through the Big Bang, black holes, light cones, spacetime curvature, and the search for a unified theory of the universe.',
+    rating: 4.83,
+    reviewCount: 1450,
+    isAvailable: true,
+    availableCopies: 11,
+    totalCopies: 14,
+    format: 'ebook',
+    difficulty: 'Beginner',
+    locationShelf: 'SCI-Phys-03',
+    chapters: [
+      {
+        id: 'chap-bht-1',
+        title: 'Chapter 1: Our Picture of the Universe',
+        pageNumber: 1,
+        content: 'We live in a strange and wonderful universe. Its age, size, violence, and beauty require extraordinary imagination to appreciate.'
+      }
+    ]
+  },
+  {
+    id: 'book-34',
+    title: 'The Lean Startup',
+    author: 'Eric Ries',
+    authorBio: 'Entrepreneur and author pioneering the Lean Startup methodology.',
+    isbn: '978-0307887894',
+    publisher: 'Crown Currency',
+    publishYear: 2011,
+    pages: 336,
+    language: 'English',
+    category: 'Business',
+    tags: ['Startups', 'Entrepreneurship', 'MVP', 'Product Management'],
+    coverUrl: 'https://images.unsplash.com/photo-1556761175-5973dc0f32e7?auto=format&fit=crop&w=800&q=80',
+    description: 'How modern entrepreneurs use validated learning, minimum viable products (MVPs), and build-measure-learn loops to launch sustainable businesses.',
+    rating: 4.68,
+    reviewCount: 730,
+    isAvailable: true,
+    availableCopies: 6,
+    totalCopies: 8,
+    format: 'ebook',
+    difficulty: 'Beginner',
+    locationShelf: 'BUS-Start-04',
+    chapters: [
+      {
+        id: 'chap-ls-1',
+        title: 'Chapter 1: Start',
+        pageNumber: 1,
+        content: 'Startup success is not a consequence of good genes or being in the right place at the right time. Startup success can be engineered by following the right process.'
+      }
+    ]
+  },
+  {
+    id: 'book-35',
+    title: 'Software Engineering: A Practitioner’s Approach (9th Edition)',
+    author: 'Roger S. Pressman & Bruce R. Maxim',
+    authorBio: 'Renowned software engineering educators and researchers.',
+    isbn: '978-1259872976',
+    publisher: 'McGraw-Hill Education',
+    publishYear: 2019,
+    pages: 704,
+    language: 'English',
+    category: 'Engineering',
+    tags: ['Software Engineering', 'SDLC', 'Testing', 'Agile', 'Requirements'],
+    coverUrl: 'https://images.unsplash.com/photo-1504639725590-34d0984388bd?auto=format&fit=crop&w=800&q=80',
+    description: 'Comprehensive guide to software process models, requirements engineering, architectural design, quality assurance, testing strategies, and project management.',
+    rating: 4.65,
+    reviewCount: 410,
+    isAvailable: true,
+    availableCopies: 5,
+    totalCopies: 8,
+    format: 'physical',
+    difficulty: 'Intermediate',
+    locationShelf: 'ENG-SE-01B',
+    chapters: [
+      {
+        id: 'chap-se-1',
+        title: 'Chapter 1: Software and Software Engineering',
+        pageNumber: 1,
+        content: 'Software is both a product and a vehicle for delivering a product. Engineering discipline ensures software remains dependable, usable, and maintainable at scale.'
+      }
+    ]
+  },
+  {
+    id: 'book-36',
+    title: 'You Don’t Know JS Yet: Get Started',
+    author: 'Kyle Simpson',
+    authorBio: 'Open-web evangelist, JavaScript educator, and speaker.',
+    isbn: '978-1098124045',
+    publisher: "O'Reilly Media / Independently Published",
+    publishYear: 2020,
+    pages: 145,
+    language: 'English',
+    category: 'Programming',
+    tags: ['JavaScript', 'Web Development', 'Frontend', 'Programming'],
+    coverUrl: 'https://images.unsplash.com/photo-1627398242454-45a1465c2479?auto=format&fit=crop&w=800&q=80',
+    description: 'Deep concise dive into the core mechanisms of JavaScript—scope, closures, prototypes, and async behavior—ideal for modern web and React Native developers.',
+    rating: 4.86,
+    reviewCount: 685,
+    isAvailable: true,
+    availableCopies: 12,
+    totalCopies: 15,
+    format: 'ebook',
+    isTrending: true,
+    difficulty: 'Beginner',
+    locationShelf: 'CS-Web-03C',
+    chapters: [
+      {
+        id: 'chap-ydk-1',
+        title: 'Chapter 1: What Is JavaScript?',
+        pageNumber: 1,
+        content: 'JavaScript is a multi-paradigm language supporting procedural, object-oriented, and functional programming styles across browsers, servers, and mobile runtimes.'
+      }
+    ]
   }
 ];
 

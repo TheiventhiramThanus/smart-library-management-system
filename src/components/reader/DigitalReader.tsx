@@ -21,7 +21,8 @@ import {
   Trash2,
   Share2,
   Columns,
-  Square
+  Square,
+  Sparkles
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useNotification } from '../../context/NotificationContext';
@@ -65,7 +66,13 @@ export const DigitalReader: React.FC = () => {
   const { showToast } = useNotification();
   const { logReadingSession } = useTaskGoal();
 
-  const [activeTab, setActiveTab] = useState<'none' | 'toc' | 'settings' | 'bookmarks' | 'highlights' | 'search'>('none');
+  const [activeTab, setActiveTab] = useState<'none' | 'toc' | 'settings' | 'bookmarks' | 'highlights' | 'search' | 'ai'>('none');
+  const [aiMode, setAiMode] = useState<'summarize' | 'explain' | 'quiz' | 'flashcards'>('summarize');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiEngine, setAiEngine] = useState<string | null>(null);
+  const [aiPayload, setAiPayload] = useState<any>(null);
+  const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
+  const [flippedCard, setFlippedCard] = useState<Record<number, boolean>>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selectedText, setSelectedText] = useState('');
@@ -109,6 +116,38 @@ export const DigitalReader: React.FC = () => {
   }, [timeSpentSeconds, logReadingSession]);
 
   if (!isOpen || !activeBook) return null;
+
+  const activeChapter =
+    activeBook.chapters?.find((c, i) => {
+      const next = activeBook.chapters?.[i + 1];
+      return currentPage >= c.pageNumber && (!next || currentPage < next.pageNumber);
+    }) || activeBook.chapters?.[0];
+
+  const handleRunAiAssist = async (mode: 'summarize' | 'explain' | 'quiz' | 'flashcards') => {
+    setAiMode(mode);
+    setAiLoading(true);
+    setQuizAnswers({});
+    setFlippedCard({});
+    try {
+      const res = await fetch('/api/ai/reader-assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bookTitle: activeBook.title,
+          chapterTitle: activeChapter?.title || currentChapterTitle,
+          content: activeChapter?.content || activeBook.description,
+          mode,
+        }),
+      });
+      const json = await res.json();
+      setAiEngine(json.mode || 'local-study-engine');
+      setAiPayload(json.data || null);
+    } catch {
+      showToast('AI Assistant', 'Could not reach study assistant service.', 'error');
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   // Formatting Theme Styles
   const getThemeClass = (t: ReaderTheme) => {
@@ -271,6 +310,25 @@ export const DigitalReader: React.FC = () => {
             <Highlighter className="w-4 h-4" />
           </button>
 
+          {/* AI Chapter Assistant */}
+          <button
+            onClick={() => {
+              const next = activeTab === 'ai' ? 'none' : 'ai';
+              setActiveTab(next);
+              if (next === 'ai' && !aiPayload) {
+                handleRunAiAssist('summarize');
+              }
+            }}
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-colors ${
+              activeTab === 'ai' ? 'bg-black text-white' : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+            }`}
+            title="AI Book & Chapter Assistant"
+            id="reader-btn-ai"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">AI Study</span>
+          </button>
+
           {/* Typography Settings */}
           <button
             onClick={() => setActiveTab(activeTab === 'settings' ? 'none' : 'settings')}
@@ -311,12 +369,15 @@ export const DigitalReader: React.FC = () => {
                   {activeTab === 'search' && <Search className="w-4 h-4 text-indigo-500" />}
                   {activeTab === 'bookmarks' && <BookmarkIcon className="w-4 h-4 text-indigo-500" />}
                   {activeTab === 'highlights' && <Highlighter className="w-4 h-4 text-indigo-500" />}
+                  {activeTab === 'ai' && <Sparkles className="w-4 h-4 text-indigo-500" />}
                   {activeTab === 'toc'
                     ? 'Table of Contents'
                     : activeTab === 'search'
                     ? 'Search Book Text'
                     : activeTab === 'bookmarks'
                     ? 'Saved Bookmarks'
+                    : activeTab === 'ai'
+                    ? 'AI Chapter Assistant'
                     : 'Notes & Highlights'}
                 </h3>
                 <button
@@ -520,6 +581,138 @@ export const DigitalReader: React.FC = () => {
                         </p>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* AI Study Assistant */}
+                {activeTab === 'ai' && (
+                  <div className="space-y-3 text-xs">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {[
+                        { id: 'summarize', label: 'Summarize' },
+                        { id: 'explain', label: 'Explain Simply' },
+                        { id: 'quiz', label: '5-MCQ Quiz' },
+                        { id: 'flashcards', label: 'Flashcards' },
+                      ].map(btn => (
+                        <button
+                          key={btn.id}
+                          onClick={() => handleRunAiAssist(btn.id as any)}
+                          className={`py-2 px-2.5 rounded-xl font-bold border text-[11px] transition-colors ${
+                            aiMode === btn.id
+                              ? 'bg-black text-white border-black'
+                              : 'bg-black/5 hover:bg-black/10 border-black/15'
+                          }`}
+                        >
+                          {btn.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {aiEngine && (
+                      <div className="text-[10px] font-mono opacity-60 uppercase">
+                        Engine: {aiEngine === 'gemini' ? 'Google Gemini AI' : 'Smart Study Engine'}
+                      </div>
+                    )}
+
+                    {aiLoading ? (
+                      <div className="py-10 text-center space-y-2">
+                        <Sparkles className="w-6 h-6 mx-auto animate-spin text-indigo-500" />
+                        <p className="opacity-75 font-semibold">Generating study materials...</p>
+                      </div>
+                    ) : aiPayload ? (
+                      <div className="space-y-3">
+                        {aiMode === 'summarize' && (
+                          <>
+                            <div className="p-3 rounded-xl bg-black/5 border border-black/10 leading-relaxed">
+                              <strong className="block mb-1">Chapter Summary</strong>
+                              <p>{aiPayload.summary}</p>
+                            </div>
+                            <div className="space-y-1.5">
+                              <strong className="block">Key Takeaways</strong>
+                              {(aiPayload.takeaways || []).map((t: string, idx: number) => (
+                                <div key={idx} className="p-2 rounded-lg bg-black/5 text-[11px]">
+                                  • {t}
+                                </div>
+                              ))}
+                            </div>
+                          </>
+                        )}
+
+                        {aiMode === 'explain' && (
+                          <>
+                            <div className="p-3 rounded-xl bg-black/5 border border-black/10 leading-relaxed">
+                              <strong className="block mb-1">Simple Explanation</strong>
+                              <p>{aiPayload.explanation}</p>
+                            </div>
+                            {aiPayload.analogy && (
+                              <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20">
+                                <strong className="block mb-1">Real-World Analogy</strong>
+                                <p>{aiPayload.analogy}</p>
+                              </div>
+                            )}
+                          </>
+                        )}
+
+                        {aiMode === 'quiz' && (
+                          <div className="space-y-3">
+                            {(aiPayload.questions || []).map((q: any, qIdx: number) => {
+                              const picked = quizAnswers[qIdx];
+                              return (
+                                <div key={qIdx} className="p-3 rounded-xl border border-black/15 space-y-2">
+                                  <p className="font-bold">{qIdx + 1}. {q.question}</p>
+                                  <div className="space-y-1">
+                                    {(q.options || []).map((opt: string, oIdx: number) => {
+                                      const isSelected = picked === oIdx;
+                                      const isCorrect = q.correctIndex === oIdx;
+                                      return (
+                                        <button
+                                          key={oIdx}
+                                          onClick={() => setQuizAnswers(prev => ({ ...prev, [qIdx]: oIdx }))}
+                                          className={`w-full text-left p-2 rounded-lg border text-[11px] ${
+                                            picked !== undefined
+                                              ? isCorrect
+                                                ? 'bg-emerald-100 border-emerald-600 text-emerald-900 font-bold'
+                                                : isSelected
+                                                ? 'bg-rose-100 border-rose-600 text-rose-900'
+                                                : 'opacity-70'
+                                              : 'hover:bg-black/5'
+                                          }`}
+                                        >
+                                          {opt}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  {picked !== undefined && q.explanation && (
+                                    <p className="text-[10px] opacity-75">{q.explanation}</p>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {aiMode === 'flashcards' && (
+                          <div className="space-y-2">
+                            {(aiPayload.flashcards || []).map((fc: any, idx: number) => {
+                              const flipped = !!flippedCard[idx];
+                              return (
+                                <button
+                                  key={idx}
+                                  onClick={() => setFlippedCard(prev => ({ ...prev, [idx]: !prev[idx] }))}
+                                  className="w-full text-left p-3 rounded-xl border border-black/20 bg-black/5 hover:bg-black/10 transition-colors"
+                                >
+                                  <span className="text-[10px] uppercase font-bold opacity-60 block mb-1">
+                                    {flipped ? 'Answer (tap to flip)' : `Card ${idx + 1} (tap to reveal)`}
+                                  </span>
+                                  <p className="font-bold">{flipped ? fc.back : fc.front}</p>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
                   </div>
                 )}
               </div>

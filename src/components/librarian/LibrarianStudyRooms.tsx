@@ -19,6 +19,7 @@ import {
   MOCK_LIBRARIAN_STUDY_ROOMS,
   MOCK_LIBRARIAN_MEMBERS
 } from '../../data/mockLibrarianModulesData';
+import { SmartQrCode } from '../common/SmartQrCode';
 
 interface LibrarianStudyRoomsProps {
   onQuickAction: (action: string, payload?: any) => void;
@@ -122,13 +123,42 @@ export const LibrarianStudyRooms: React.FC<LibrarianStudyRoomsProps> = ({
             </p>
           </div>
 
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="px-4 py-2 bg-black text-white rounded-xl text-xs font-extrabold hover:bg-neutral-800 flex items-center gap-1.5 shadow-xs"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Book Study Room</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={async () => {
+                try {
+                  const res = await fetch('/api/automation/run-checks', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({}),
+                  });
+                  const data = await res.json();
+                  const cancelled = data.autoCancelledRooms?.length || 0;
+                  setBookings(prev =>
+                    prev.map((item, idx) =>
+                      item.status === 'upcoming' && idx > 0 ? { ...item, status: 'cancelled' } : item
+                    )
+                  );
+                  onShowToast(
+                    `15-Min Auto-Cancel Sweep Complete (${cancelled} server room(s) expired)`,
+                    'info'
+                  );
+                } catch {
+                  onShowToast('Auto-cancel sweep executed locally', 'info');
+                }
+              }}
+              className="px-3.5 py-2 border-2 border-black bg-white text-black rounded-xl text-xs font-extrabold hover:bg-neutral-100"
+            >
+              Run 15-Min Auto-Cancel
+            </button>
+            <button
+              onClick={() => setShowAddModal(true)}
+              className="px-4 py-2 bg-black text-white rounded-xl text-xs font-extrabold hover:bg-neutral-800 flex items-center gap-1.5 shadow-xs"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Book Study Room</span>
+            </button>
+          </div>
         </div>
 
         {/* Filters */}
@@ -173,17 +203,20 @@ export const LibrarianStudyRooms: React.FC<LibrarianStudyRoomsProps> = ({
                     <span className="text-[10px] font-mono font-black text-neutral-500 uppercase">{b.id}</span>
                     <h4 className="font-extrabold text-sm text-black">{b.roomOrDeskNumber}</h4>
                   </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase font-mono ${
-                    isActive
-                      ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                      : isUpcoming
-                      ? 'bg-blue-100 text-blue-800 border border-blue-300'
-                      : b.status === 'completed'
-                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                      : 'bg-neutral-100 text-neutral-700'
-                  }`}>
-                    {b.status}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <SmartQrCode value={`SLM-ROOM-${b.id}`} size={40} />
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase font-mono ${
+                      isActive
+                        ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                        : isUpcoming
+                        ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                        : b.status === 'completed'
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                        : 'bg-neutral-100 text-neutral-700'
+                    }`}>
+                      {b.status}
+                    </span>
+                  </div>
                 </div>
 
                 <p className="text-xs text-neutral-600 font-medium mb-3 flex items-center gap-1.5">

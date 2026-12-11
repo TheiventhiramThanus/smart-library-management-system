@@ -20,6 +20,7 @@ import {
   MOCK_LIBRARIAN_MEMBERS
 } from '../../data/mockLibrarianModulesData';
 import { useLibrary } from '../../context/LibraryContext';
+import { openPrintablePdfReceipt } from '../../utils/receiptPdf';
 
 interface LibrarianFinesProps {
   onQuickAction: (action: string, payload?: any) => void;
@@ -35,8 +36,32 @@ export const LibrarianFines: React.FC<LibrarianFinesProps> = ({
     payFine,
     waiveFine,
     addFineRecord,
-    members
+    members,
+    borrowRecords
   } = useLibrary();
+
+  const [isRunningAutomation, setIsRunningAutomation] = useState(false);
+
+  const handleRunAutomationCron = async () => {
+    setIsRunningAutomation(true);
+    try {
+      const res = await fetch('/api/automation/run-checks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ borrowRecords }),
+      });
+      const data = await res.json();
+      const remCount = data.reminders?.length || 0;
+      onShowToast(
+        `Daily Fine & 2-Day Reminder Cron Complete: ${remCount} due/overdue alerts dispatched.`,
+        'success'
+      );
+    } catch {
+      onShowToast('Could not trigger server automation sweep.', 'error');
+    } finally {
+      setIsRunningAutomation(false);
+    }
+  };
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'unpaid' | 'paid' | 'waived'>('All');
@@ -163,7 +188,15 @@ export const LibrarianFines: React.FC<LibrarianFinesProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={handleRunAutomationCron}
+              disabled={isRunningAutomation}
+              className="px-3.5 py-2 border-2 border-black bg-white text-black rounded-xl text-xs font-extrabold hover:bg-neutral-100 flex items-center gap-1.5"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{isRunningAutomation ? 'Running Cron...' : 'Run Overdue & Reminder Cron'}</span>
+            </button>
             <button
               onClick={() => setShowCustomFineModal(true)}
               className="px-4 py-2 bg-black text-white rounded-xl text-xs font-extrabold hover:bg-neutral-800 flex items-center gap-1.5 shadow-xs"
@@ -317,9 +350,22 @@ export const LibrarianFines: React.FC<LibrarianFinesProps> = ({
                           </>
                         ) : (
                           <button
-                            onClick={() => onShowToast(`Receipt #${fine.receiptNumber} reprinted`, 'success')}
+                            onClick={() => {
+                              openPrintablePdfReceipt({
+                                title: 'Library Fine Payment Receipt',
+                                receiptNumber: fine.receiptNumber,
+                                memberName: fine.memberName,
+                                memberId: fine.memberId,
+                                itemLabel: fine.bookTitle ? `${fine.reason}: ${fine.bookTitle}` : fine.reason,
+                                amount: `$${(fine.paidAmount || fine.amount).toFixed(2)} USD`,
+                                gateway: fine.paymentMethod || 'Library Desk',
+                                status: fine.status.toUpperCase(),
+                                dateStr: fine.paymentDate || fine.createdAt,
+                              });
+                              onShowToast(`Receipt #${fine.receiptNumber} opened for PDF/print`, 'success');
+                            }}
                             className="p-1.5 border border-black rounded-lg hover:bg-neutral-100 text-black"
-                            title="Reprint Receipt"
+                            title="Print / Download PDF Receipt"
                           >
                             <Printer className="w-3.5 h-3.5" />
                           </button>

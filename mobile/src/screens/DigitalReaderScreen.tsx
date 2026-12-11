@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as Speech from 'expo-speech';
 import { useMobileApp } from '../context/MobileAppContext';
+import { aiReaderAssistApi } from '../services/api';
 import { COLORS } from '../theme';
 
 interface DigitalReaderScreenProps {
@@ -44,8 +47,31 @@ export const DigitalReaderScreen: React.FC<DigitalReaderScreenProps> = ({ route 
   const [theme, setTheme] = useState<ReaderTheme>('light');
   const [fontSize, setFontSize] = useState(17);
   const [speaking, setSpeaking] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiMode, setAiMode] = useState<'summarize' | 'explain' | 'quiz' | 'flashcards'>('summarize');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiEngine, setAiEngine] = useState('');
+  const [aiData, setAiData] = useState<any>(null);
+  const [quizPicked, setQuizPicked] = useState<Record<number, number>>({});
+  const [flipped, setFlipped] = useState<Record<number, boolean>>({});
 
   const currentChapter = chapters[chapterIndex] || chapters[0];
+
+  const runAi = async (mode: 'summarize' | 'explain' | 'quiz' | 'flashcards') => {
+    setAiMode(mode);
+    setAiLoading(true);
+    setQuizPicked({});
+    setFlipped({});
+    const res = await aiReaderAssistApi({
+      bookTitle: book?.title || 'Book',
+      chapterTitle: currentChapter.title,
+      content: currentChapter.content,
+      mode,
+    });
+    setAiEngine(res.mode);
+    setAiData(res.data);
+    setAiLoading(false);
+  };
 
   useEffect(() => {
     if (book) {
@@ -144,6 +170,15 @@ export const DigitalReaderScreen: React.FC<DigitalReaderScreenProps> = ({ route 
               color={existingBookmark ? COLORS.primary : themeColors.text}
             />
           </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => {
+              setAiOpen(true);
+              runAi('summarize');
+            }}
+          >
+            <Ionicons name="sparkles" size={20} color={COLORS.accent} />
+          </TouchableOpacity>
           <TouchableOpacity style={styles.iconBtn} onPress={toggleSpeech}>
             <Ionicons
               name={speaking ? 'volume-mute' : 'volume-high-outline'}
@@ -203,6 +238,105 @@ export const DigitalReaderScreen: React.FC<DigitalReaderScreenProps> = ({ route 
           <Ionicons name="chevron-forward" size={18} color={themeColors.text} />
         </TouchableOpacity>
       </View>
+
+      <Modal visible={aiOpen} animationType="slide" onRequestClose={() => setAiOpen(false)}>
+        <View style={styles.aiRoot}>
+          <View style={styles.aiHead}>
+            <Text style={styles.aiTitle}>AI Study Assistant</Text>
+            <TouchableOpacity onPress={() => setAiOpen(false)}>
+              <Ionicons name="close" size={24} color={COLORS.black} />
+            </TouchableOpacity>
+          </View>
+          <View style={styles.aiModes}>
+            {([
+              ['summarize', 'Summarize'],
+              ['explain', 'Explain'],
+              ['quiz', '5 MCQ'],
+              ['flashcards', 'Cards'],
+            ] as const).map(([id, label]) => (
+              <TouchableOpacity
+                key={id}
+                style={[styles.aiModeBtn, aiMode === id && styles.aiModeBtnActive]}
+                onPress={() => runAi(id)}
+              >
+                <Text style={[styles.aiModeText, aiMode === id && { color: COLORS.white }]}>{label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+            {!!aiEngine && (
+              <Text style={styles.aiEngine}>
+                Engine: {aiEngine === 'gemini' ? 'Google Gemini AI' : 'Smart Study Engine'}
+              </Text>
+            )}
+            {aiLoading && <ActivityIndicator size="large" color={COLORS.black} />}
+            {!aiLoading && aiData && aiMode === 'summarize' && (
+              <>
+                <View style={styles.aiCard}>
+                  <Text style={styles.aiCardTitle}>Summary</Text>
+                  <Text style={styles.aiText}>{aiData.summary}</Text>
+                </View>
+                {(aiData.takeaways || []).map((t: string, i: number) => (
+                  <View key={i} style={styles.aiCard}>
+                    <Text style={styles.aiText}>• {t}</Text>
+                  </View>
+                ))}
+              </>
+            )}
+            {!aiLoading && aiData && aiMode === 'explain' && (
+              <>
+                <View style={styles.aiCard}>
+                  <Text style={styles.aiCardTitle}>Simple Explanation</Text>
+                  <Text style={styles.aiText}>{aiData.explanation}</Text>
+                </View>
+                {!!aiData.analogy && (
+                  <View style={styles.aiCard}>
+                    <Text style={styles.aiCardTitle}>Analogy</Text>
+                    <Text style={styles.aiText}>{aiData.analogy}</Text>
+                  </View>
+                )}
+              </>
+            )}
+            {!aiLoading && aiData && aiMode === 'quiz' &&
+              (aiData.questions || []).map((q: any, qi: number) => (
+                <View key={qi} style={styles.aiCard}>
+                  <Text style={styles.aiCardTitle}>{qi + 1}. {q.question}</Text>
+                  {(q.options || []).map((opt: string, oi: number) => {
+                    const picked = quizPicked[qi];
+                    const correct = q.correctIndex === oi;
+                    return (
+                      <TouchableOpacity
+                        key={oi}
+                        style={[
+                          styles.optBtn,
+                          picked !== undefined && correct && { backgroundColor: COLORS.successLight, borderColor: COLORS.success },
+                          picked === oi && !correct && { backgroundColor: COLORS.dangerLight, borderColor: COLORS.danger },
+                        ]}
+                        onPress={() => setQuizPicked((p) => ({ ...p, [qi]: oi }))}
+                      >
+                        <Text style={styles.aiText}>{opt}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  {quizPicked[qi] !== undefined && !!q.explanation && (
+                    <Text style={styles.aiEngine}>{q.explanation}</Text>
+                  )}
+                </View>
+              ))}
+            {!aiLoading && aiData && aiMode === 'flashcards' &&
+              (aiData.flashcards || []).map((fc: any, i: number) => (
+                <TouchableOpacity
+                  key={i}
+                  style={styles.aiCard}
+                  onPress={() => setFlipped((f) => ({ ...f, [i]: !f[i] }))}
+                >
+                  <Text style={styles.aiEngine}>{flipped[i] ? 'ANSWER' : `CARD ${i + 1} (tap to flip)`}</Text>
+                  <Text style={styles.aiCardTitle}>{flipped[i] ? fc.back : fc.front}</Text>
+                </TouchableOpacity>
+              ))}
+          </ScrollView>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -245,4 +379,42 @@ const styles = StyleSheet.create({
   navBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 6 },
   navText: { fontSize: 14, fontWeight: '700' },
   pageLabel: { fontSize: 12, fontWeight: '700' },
+  aiRoot: { flex: 1, backgroundColor: COLORS.white, paddingTop: 44 },
+  aiHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    borderBottomWidth: 2,
+    borderBottomColor: COLORS.black,
+  },
+  aiTitle: { fontSize: 18, fontWeight: '900', color: COLORS.black },
+  aiModes: { flexDirection: 'row', gap: 8, padding: 12 },
+  aiModeBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: COLORS.black,
+    alignItems: 'center',
+  },
+  aiModeBtnActive: { backgroundColor: COLORS.black },
+  aiModeText: { fontSize: 12, fontWeight: '800', color: COLORS.black },
+  aiEngine: { fontSize: 11, fontWeight: '700', color: COLORS.slate600 },
+  aiCard: {
+    borderWidth: 2,
+    borderColor: COLORS.black,
+    borderRadius: 14,
+    padding: 12,
+    gap: 6,
+  },
+  aiCardTitle: { fontSize: 14, fontWeight: '900', color: COLORS.black },
+  aiText: { fontSize: 13, fontWeight: '600', color: COLORS.slate800, lineHeight: 19 },
+  optBtn: {
+    borderWidth: 1.5,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: 10,
+    padding: 9,
+  },
 });

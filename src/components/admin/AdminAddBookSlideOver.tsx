@@ -386,10 +386,41 @@ export const AdminAddBookSlideOver: React.FC<AdminAddBookSlideOverProps> = ({
       .replace(/^-+|-+$/g, '');
   }
 
+  const [isFetchingIsbn, setIsFetchingIsbn] = useState(false);
+
   const handleGenerateIsbn = () => {
     const generated = `978-0${Math.floor(100000000 + Math.random() * 900000000)}`;
     setIsbn(generated);
     onShowToast('ISBN Generated', `Assigned standard ISBN-13: ${generated}`, 'info');
+  };
+
+  const handleLookupIsbn = async () => {
+    const clean = isbn.trim();
+    if (!clean) {
+      onShowToast('Enter ISBN', 'Type or scan an ISBN-10 / ISBN-13 first (e.g. 9780132350884).', 'warning');
+      return;
+    }
+    setIsFetchingIsbn(true);
+    try {
+      const res = await fetch(`/api/isbn/${encodeURIComponent(clean)}`);
+      const data = await res.json();
+      if (!res.ok) {
+        onShowToast('ISBN Not Found', data.error || 'Could not locate metadata for this ISBN.', 'warning');
+        return;
+      }
+      if (data.title) setTitle(data.title);
+      if (data.author) setAuthor(data.author);
+      if (data.publisher) setPublisher(data.publisher);
+      if (data.publishYear) setPublishYear(data.publishYear);
+      if (data.pages) setPages(data.pages);
+      if (data.description) setDescription(data.description);
+      if (data.coverUrl) setCoverUrl(data.coverUrl);
+      onShowToast('ISBN Metadata Loaded', `Fetched "${data.title}" via ${data.source}.`, 'success');
+    } catch {
+      onShowToast('Lookup Error', 'Could not connect to ISBN metadata service.', 'error');
+    } finally {
+      setIsFetchingIsbn(false);
+    }
   };
 
   const handleAddCoAuthor = () => {
@@ -766,19 +797,29 @@ export const AdminAddBookSlideOver: React.FC<AdminAddBookSlideOverProps> = ({
                 />
               </div>
 
-              {/* ISBN with Generator */}
+              {/* ISBN with Generator & Live ISBN Lookup */}
               <div className="space-y-1">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-black text-black">
                     ISBN-13 <span className="text-red-500">*</span>
                   </label>
-                  <button
-                    type="button"
-                    onClick={handleGenerateIsbn}
-                    className="text-[10px] font-black text-black underline hover:text-black/70 flex items-center gap-1 cursor-pointer"
-                  >
-                    <Sparkles className="w-3 h-3" /> Auto-Generate
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleLookupIsbn}
+                      disabled={isFetchingIsbn}
+                      className="text-[10px] font-black px-2 py-0.5 rounded bg-black text-white hover:bg-neutral-800 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Search className="w-3 h-3" /> {isFetchingIsbn ? 'Fetching...' : 'Fetch ISBN'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleGenerateIsbn}
+                      className="text-[10px] font-black text-black underline hover:text-black/70 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" /> Auto-Generate
+                    </button>
+                  </div>
                 </div>
                 <div className="relative">
                   <Hash className="w-4 h-4 text-black absolute left-3.5 top-1/2 -translate-y-1/2" />

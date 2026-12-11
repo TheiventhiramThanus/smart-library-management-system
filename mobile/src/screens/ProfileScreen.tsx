@@ -11,7 +11,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import QRCode from 'react-native-qrcode-svg';
 import { useMobileApp } from '../context/MobileAppContext';
+import { bookStudyRoomApi, paySandboxFineApi } from '../services/api';
 import { sendDueReminderNotification } from '../services/notifications';
 import { UserRole } from '../types';
 import { COLORS } from '../theme';
@@ -29,6 +31,35 @@ export const ProfileScreen: React.FC = () => {
   } = useMobileApp();
 
   const [serverInput, setServerInput] = useState(apiUrl);
+
+  const handleBookRoom = async () => {
+    try {
+      const rec = await bookStudyRoomApi(currentUser?.name || 'Student', currentUser?.membershipId || '');
+      Alert.alert(
+        rec ? 'Room Reserved' : 'Offline',
+        rec
+          ? `Scan QR ${rec.roomCode} within 15 minutes or the booking auto-cancels.`
+          : 'Could not reach server.'
+      );
+    } catch {
+      Alert.alert('Offline', 'Could not reach server.');
+    }
+  };
+
+  const handlePayFine = async () => {
+    const receipt = await paySandboxFineApi({
+      gateway: 'Stripe Test Mode',
+      memberName: currentUser?.name || 'Student',
+      memberId: currentUser?.membershipId || '',
+      amount: 2.0,
+      cardNumber: '4242424242424242',
+      reason: 'Overdue Circulation Penalty',
+    });
+    Alert.alert(
+      'Payment Successful',
+      `Receipt ${receipt.receiptNumber}\n${receipt.gateway}\nTxn ${receipt.transactionId}\n$${Number(receipt.amount).toFixed(2)} • card •••• ${receipt.cardLast4}`
+    );
+  };
 
   const handleTestNotification = async () => {
     const ok = await sendDueReminderNotification(
@@ -76,13 +107,30 @@ export const ProfileScreen: React.FC = () => {
             </View>
           </View>
           <View style={styles.barcodeBox}>
-            <Ionicons name="barcode-outline" size={28} color={COLORS.slate900} />
-            <View>
+            <QRCode
+              value={`SLM-MEM:${currentUser?.membershipId}:${currentUser?.email}`}
+              size={84}
+            />
+            <View style={{ flex: 1 }}>
               <Text style={styles.memId}>{currentUser?.membershipId}</Text>
               <Text style={styles.barcodeText}>
                 Card Barcode: {currentUser?.barcode || 'BC-MEM-1001'}
               </Text>
+              <Text style={styles.barcodeText}>Scan at Librarian desk</Text>
             </View>
+          </View>
+        </View>
+
+        {/* Study Room + Sandbox Fine Payment */}
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>Smart Campus</Text>
+          <View style={styles.btnRow}>
+            <TouchableOpacity style={styles.outlineBtn} onPress={handleBookRoom}>
+              <Text style={styles.outlineBtnText}>Book Study Room</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.solidBtn} onPress={handlePayFine}>
+              <Text style={styles.solidBtnText}>Pay Fine (Sandbox)</Text>
+            </TouchableOpacity>
           </View>
         </View>
 
