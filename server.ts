@@ -19,6 +19,7 @@ import {
   studyRoomStore,
 } from "./src/services/smartFeaturesServer";
 import { generateBookPdfBuffer, getFullBookPages } from "./src/services/bookContentServer";
+import { mlChatbot } from "./src/services/mlChatbotEngine";
 
 function safeJsonParse<T>(val: any, fallback: T): T {
   if (typeof val !== 'string') return val ?? fallback;
@@ -654,6 +655,111 @@ async function startServer() {
       console.error("AI reader assist error:", error);
       res.status(500).json({ error: "Failed to generate reading assistance" });
     }
+  });
+
+  // 8B. Real ML-Trained Library Chatbot (Multinomial Naive Bayes + TF-IDF Cosine RAG)
+  const trainMlChatbotFromDb = async () => {
+    const [dbBooks, dbAuthors, dbCategories] = await Promise.all([
+      db.select().from(books),
+      db.select().from(authors),
+      db.select().from(categories),
+    ]);
+
+    const mappedBooks = dbBooks.map(b => ({
+      id: b.id,
+      title: b.title,
+      author: b.author,
+      category: b.category,
+      description: b.description || "",
+      excerpt: b.excerpt || "",
+      coverImage: b.coverUrl || "",
+      pages: b.pages || 240,
+      rating: b.rating || 4.7,
+      difficulty: b.difficulty || "Intermediate",
+      availableCopies: b.availableCopies ?? 3,
+      totalCopies: b.totalCopies ?? 5,
+      tags: safeJsonParse<string[]>(b.tags, []),
+      publishedYear: b.publishYear || 2020,
+      isbn: b.isbn || "",
+    }));
+
+    const mappedAuthors = dbAuthors.map(a => ({
+      id: a.authorId || `author-${a.id}`,
+      name: a.name,
+      bio: a.bio || "",
+      nationality: a.nationality || "",
+      notableWorks: safeJsonParse<string[]>(a.notableWorks, []),
+      quote: a.quote || "",
+      rating: a.rating || 4.8,
+    }));
+
+    const mappedCategories = dbCategories.map(c => ({
+      id: c.slug || `cat-${c.id}`,
+      name: c.name,
+      description: c.description || c.shortDescription || "",
+      bookCount: c.bookCount || 0,
+      topics: safeJsonParse<string[]>(c.topics, []),
+    }));
+
+    return mlChatbot.train(mappedBooks, mappedAuthors, mappedCategories);
+  };
+
+  // Auto-train ML Chatbot on startup in the background
+  trainMlChatbotFromDb()
+    .then(m => {
+      console.log(
+        `ML Chatbot trained: ${m.documentsIndexed} docs, ${m.vocabularySize} vocab, ${m.intentClasses} intents in ${m.trainingTimeMs}ms`
+      );
+    })
+    .catch(err => console.warn("ML Chatbot startup training skipped:", err?.message || err));
+
+  app.get("/api/ml/status", async (req, res) => {
+    try {
+      if (!mlChatbot.isTrained()) {
+        await trainMlChatbotFromDb();
+      }
+      res.json(mlChatbot.getMetrics());
+    } catch (error) {
+      res.json(mlChatbot.getMetrics());
+    }
+  });
+
+  app.post("/api/ml/train", async (req, res) => {
+    try {
+      const metrics = await trainMlChatbotFromDb();
+      res.json({ success: true, metrics });
+    } catch (error) {
+      console.error("ML train error:", error);
+      res.status(500).json({ error: "Failed to train ML chatbot model from database" });
+    }
+  });
+
+  app.post("/api/ml/chat", async (req, res) => {
+    try {
+      const message = String(req.body?.message || "").trim();
+      const history = Array.isArray(req.body?.history) ? req.body.history : [];
+      if (!message) {
+        return res.status(400).json({ error: "Message is required" });
+      }
+      if (!mlChatbot.isTrained()) {
+        await trainMlChatbotFromDb();
+      }
+      const response = await mlChatbot.chat(message, history);
+      res.json(response);
+    } catch (error) {
+      console.error("ML chat error:", error);
+      res.status(500).json({ error: "Failed to process ML chatbot response" });
+    }
+  });
+
+  app.post("/api/ml/feedback", (req, res) => {
+    const bookId = String(req.body?.bookId || "").trim();
+    const rating = req.body?.rating === "down" ? "down" : "up";
+    if (!bookId) {
+      return res.status(400).json({ error: "bookId is required" });
+    }
+    const metrics = mlChatbot.recordFeedback(bookId, rating);
+    res.json({ success: true, metrics });
   });
 
   // 9. Live Physical Book ISBN Auto-Fetch (OpenLibrary + Google Books)

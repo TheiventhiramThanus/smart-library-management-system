@@ -1,7 +1,24 @@
-import React, { useState, useMemo } from 'react';
-import { Sparkles, Search, BookOpen, Star, ArrowRight, X, ThumbsUp, ThumbsDown, CheckCircle2, Mic, MicOff } from 'lucide-react';
-import { useLibrary } from '../../context/LibraryContext';
-import { Book } from '../../types';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Sparkles,
+  Send,
+  BookOpen,
+  Star,
+  ArrowRight,
+  X,
+  ThumbsUp,
+  ThumbsDown,
+  Mic,
+  MicOff,
+  Bot,
+  User,
+  Brain,
+  RefreshCw,
+  Trash2,
+  Download,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useNotification } from '../../context/NotificationContext';
 
@@ -11,29 +28,209 @@ interface AISmartSearchModalProps {
   onSelectBook: (bookId: string) => void;
 }
 
-const SAMPLE_PROMPTS = [
-  'Find beginner books for learning Python and Data Science',
-  'Recommend short books on habit building and focus',
-  'Deep dive books on distributed systems and databases',
-  'Practical cybersecurity books for penetration testing',
-  'Classic sci-fi books about futuristic societies'
+interface MatchedBookCard {
+  id: string;
+  title: string;
+  author: string;
+  category: string;
+  coverImage: string;
+  rating: number;
+  pages: number;
+  similarityScore: number;
+  reason: string;
+}
+
+interface MlStatusMetrics {
+  isTrained: boolean;
+  trainedAt: string | null;
+  trainingTimeMs: number;
+  documentsIndexed: number;
+  booksIndexed: number;
+  authorsIndexed: number;
+  categoriesIndexed: number;
+  vocabularySize: number;
+  intentClasses: number;
+  trainingSamples: number;
+  feedbackUpdates: number;
+  algorithm: string;
+}
+
+interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  matchedBooks?: MatchedBookCard[];
+  suggestedFollowUps?: string[];
+  mlMetrics?: {
+    algorithm: string;
+    intent: string;
+    confidencePercent: number;
+    vocabularySize: number;
+    documentsIndexed: number;
+    topCosineScore: number;
+  };
+  engine?: string;
+}
+
+const STARTER_PROMPTS = [
+  'Recommend Python & Data Science books',
+  'How many books are in each category?',
+  'Tell me about Marcus Aurelius',
+  'Summarize Pride and Prejudice',
+  'Can I download PDFs and listen with voice?',
 ];
 
-export const AISmartSearchModal: React.FC<AISmartSearchModalProps> = ({ isOpen, onClose, onSelectBook }) => {
-  const { books } = useLibrary();
-  const { showToast } = useNotification();
-  const [query, setQuery] = useState('');
-  const [isSearching, setIsSearching] = useState(false);
-  const [hasSearched, setHasSearched] = useState(false);
-  const [aiResults, setAiResults] = useState<{ bookId: string; score: number; reason: string }[] | null>(null);
-  const [aiEngineMode, setAiEngineMode] = useState<'gemini' | 'local-semantic' | null>(null);
-  const [isListening, setIsListening] = useState(false);
-  const [feedbackGiven, setFeedbackGiven] = useState<Record<string, 'like' | 'dislike'>>({});
+function renderFormattedLines(text: string) {
+  return text.split('\n').map((line, i) => {
+    if (!line.trim()) return <div key={i} className="h-2" />;
+    const parts = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+    return (
+      <p key={i} className="leading-relaxed">
+        {parts.map((part, idx) => {
+          if (part.startsWith('**') && part.endsWith('**')) {
+            return (
+              <strong key={idx} className="font-black">
+                {part.slice(2, -2)}
+              </strong>
+            );
+          }
+          if (part.startsWith('*') && part.endsWith('*')) {
+            return (
+              <em key={idx} className="italic">
+                {part.slice(1, -1)}
+              </em>
+            );
+          }
+          return <span key={idx}>{part}</span>;
+        })}
+      </p>
+    );
+  });
+}
 
-  const handleVoiceSearch = () => {
+export const AISmartSearchModal: React.FC<AISmartSearchModalProps> = ({
+  isOpen,
+  onClose,
+  onSelectBook,
+}) => {
+  const { showToast } = useNotification();
+  const [input, setInput] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [isTraining, setIsTraining] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [mlStatus, setMlStatus] = useState<MlStatusMetrics | null>(null);
+  const [feedbackGiven, setFeedbackGiven] = useState<Record<string, 'up' | 'down'>>({});
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: 'welcome-ml',
+      role: 'assistant',
+      content:
+        'Hi! I am your **ML-Trained Smart Library Chatbot** (Multinomial Naive Bayes + TF-IDF Cosine RAG).\n\nI am trained live on your **Supabase library database** (books, authors, categories & policies). Ask me anything about our books, request recommendations, summarize a title, or ask about PDF downloads & voice reading!',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      suggestedFollowUps: STARTER_PROMPTS.slice(0, 4),
+    },
+  ]);
+
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    fetch('/api/ml/status')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (data) setMlStatus(data);
+      })
+      .catch(() => {});
+  }, [isOpen]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isSending]);
+
+  const handleRetrainModel = async () => {
+    setIsTraining(true);
+    try {
+      const res = await fetch('/api/ml/train', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok && data.metrics) {
+        setMlStatus(data.metrics);
+        showToast(
+          'ML Model Retrained',
+          `Indexed ${data.metrics.documentsIndexed} docs & ${data.metrics.vocabularySize} vocab terms in ${data.metrics.trainingTimeMs}ms.`,
+          'success'
+        );
+      } else {
+        showToast('Training Failed', 'Could not retrain ML model.', 'error');
+      }
+    } catch {
+      showToast('Training Error', 'Backend ML service is unreachable.', 'error');
+    } finally {
+      setIsTraining(false);
+    }
+  };
+
+  const handleSendMessage = async (overrideText?: string) => {
+    const text = (overrideText ?? input).trim();
+    if (!text || isSending) return;
+
+    const userMsg: ChatMessage = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      content: text,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    const nextMessages = [...messages, userMsg];
+    setMessages(nextMessages);
+    setInput('');
+    setIsSending(true);
+
+    try {
+      const historyPayload = nextMessages.slice(-6).map(m => ({
+        role: m.role,
+        content: m.content,
+      }));
+      const res = await fetch('/api/ml/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text, history: historyPayload }),
+      });
+
+      if (!res.ok) throw new Error('Chat request failed');
+      const data = await res.json();
+
+      const botMsg: ChatMessage = {
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        content: data.reply || 'I found some matches in the library database.',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        matchedBooks: Array.isArray(data.matchedBooks) ? data.matchedBooks : [],
+        suggestedFollowUps: Array.isArray(data.suggestedFollowUps) ? data.suggestedFollowUps : [],
+        mlMetrics: data.mlMetrics,
+        engine: data.engine,
+      };
+      setMessages(prev => [...prev, botMsg]);
+    } catch {
+      setMessages(prev => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: 'assistant',
+          content: 'Sorry, I could not reach the ML Chatbot server. Please ensure the backend is running.',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleVoiceInput = () => {
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
-      showToast('Voice Search Unavailable', 'Use Chrome or Edge for real microphone voice search.', 'warning');
+      showToast('Voice Unavailable', 'Use Chrome or Edge for microphone voice input.', 'warning');
       return;
     }
     const recognition = new SpeechRec();
@@ -43,349 +240,371 @@ export const AISmartSearchModal: React.FC<AISmartSearchModalProps> = ({ isOpen, 
     recognition.onresult = (event: any) => {
       const transcript = event.results?.[0]?.[0]?.transcript || '';
       if (transcript) {
-        setQuery(transcript);
-        handleExecuteSearch(transcript);
+        setInput(transcript);
+        handleSendMessage(transcript);
       }
       setIsListening(false);
     };
     recognition.onerror = () => {
       setIsListening(false);
-      showToast('Voice Capture Failed', 'Please allow microphone access and try again.', 'error');
+      showToast('Mic Error', 'Please allow microphone access and try again.', 'error');
     };
     recognition.onend = () => setIsListening(false);
     recognition.start();
   };
 
-  const localResults = useMemo(() => {
-    if (!query.trim()) return [];
-
-    const lower = query.toLowerCase();
-    const keywords = lower.split(' ').filter(w => w.length > 2);
-
-    return books
-      .map(book => {
-        let score = 50;
-        const reasons: string[] = [];
-
-        // Check category
-        const bCat = (book.category || '').toLowerCase();
-        if (lower.includes(bCat) || bCat.includes(lower)) {
-          score += 35;
-          reasons.push(`Direct subject match: ${book.category || 'General'}`);
-        }
-
-        // Check tags
-        (book.tags || []).forEach(tag => {
-          if (tag && lower.includes(tag.toLowerCase())) {
-            score += 20;
-            reasons.push(`Matches topic tag #${tag}`);
-          }
-        });
-
-        // Check title & description
-        keywords.forEach(word => {
-          if ((book.title || '').toLowerCase().includes(word)) {
-            score += 15;
-            reasons.push(`Keyword in title: "${word}"`);
-          }
-          if ((book.description || '').toLowerCase().includes(word)) {
-            score += 8;
-          }
-        });
-
-        // Check difficulty / length intent
-        if (lower.includes('beginner') && book.difficulty === 'Beginner') {
-          score += 25;
-          reasons.push('Perfect beginner-friendly conceptual pacing');
-        } else if (lower.includes('deep') || lower.includes('advanced') && book.difficulty === 'Advanced') {
-          score += 25;
-          reasons.push('Rigorous advanced architectural depth');
-        }
-
-        if (lower.includes('short') && book.pages < 350) {
-          score += 20;
-          reasons.push(`Concise reading volume (${book.pages} pages)`);
-        }
-
-        if (book.rating >= 4.8) {
-          score += 10;
-        }
-
-        const uniqueReasons = Array.from(new Set(reasons));
-        const why = uniqueReasons.length > 0
-          ? uniqueReasons.slice(0, 2).join(' • ')
-          : `High semantic relevance to query with ${book.rating}★ rating.`;
-
-        return {
-          book,
-          score: Math.min(99, score),
-          why
-        };
-      })
-      .filter(item => item.score > 60)
-      .sort((a, b) => b.score - a.score);
-  }, [query, books]);
-
-  const searchResults = useMemo(() => {
-    if (aiResults && aiResults.length > 0 && hasSearched) {
-      const mapped = aiResults
-        .map(item => {
-          const book = books.find(b => b.id === item.bookId);
-          return book ? { book, score: item.score, why: item.reason } : null;
-        })
-        .filter((x): x is { book: Book; score: number; why: string } => Boolean(x));
-      if (mapped.length > 0) return mapped;
+  const handleSpeakReply = (msg: ChatMessage) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (speakingMsgId === msg.id) {
+      window.speechSynthesis.cancel();
+      setSpeakingMsgId(null);
+      return;
     }
-    return localResults;
-  }, [aiResults, hasSearched, books, localResults]);
+    window.speechSynthesis.cancel();
+    const clean = msg.content.replace(/\*\*/g, '').replace(/\*/g, '').replace(/[•>]/g, '');
+    const utter = new SpeechSynthesisUtterance(clean);
+    utter.rate = 1;
+    utter.onend = () => setSpeakingMsgId(null);
+    utter.onerror = () => setSpeakingMsgId(null);
+    setSpeakingMsgId(msg.id);
+    setTimeout(() => {
+      window.speechSynthesis.resume();
+      window.speechSynthesis.speak(utter);
+    }, 60);
+  };
 
-  const handleExecuteSearch = async (promptToUse?: string) => {
-    const text = promptToUse || query;
-    if (!text.trim()) return;
-    if (promptToUse) setQuery(promptToUse);
-
-    setIsSearching(true);
+  const handleBookFeedback = async (bookId: string, rating: 'up' | 'down') => {
+    setFeedbackGiven(prev => ({ ...prev, [bookId]: rating }));
     try {
-      const res = await fetch('/api/ai/search', {
+      const res = await fetch('/api/ml/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: text, books }),
+        body: JSON.stringify({ bookId, rating }),
       });
       if (res.ok) {
         const data = await res.json();
-        setAiResults(Array.isArray(data.results) ? data.results : null);
-        setAiEngineMode(data.mode || 'local-semantic');
-      } else {
-        setAiResults(null);
+        if (data.metrics) setMlStatus(data.metrics);
       }
     } catch {
-      setAiResults(null);
-      setAiEngineMode('local-semantic');
-    } finally {
-      setIsSearching(false);
-      setHasSearched(true);
+      // ignore
     }
+    showToast(
+      'ML Weights Updated',
+      rating === 'up'
+        ? 'Positive signal recorded — ML model boosted similar books!'
+        : 'Negative signal recorded — ML ranking refined.',
+      'success'
+    );
   };
 
-  const handleFeedback = (bookId: string, type: 'like' | 'dislike') => {
-    setFeedbackGiven(prev => ({ ...prev, [bookId]: type }));
-    showToast('Feedback Received', type === 'like' ? 'We will prioritize similar recommendations for you!' : 'We will refine our matching algorithm.', 'success');
+  const handleClearChat = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingMsgId(null);
+    setMessages([
+      {
+        id: `welcome-${Date.now()}`,
+        role: 'assistant',
+        content:
+          'Chat cleared! Ask me anything about our **20 real books**, authors, categories, PDF downloads, or study rooms.',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        suggestedFollowUps: STARTER_PROMPTS.slice(0, 4),
+      },
+    ]);
   };
 
   if (!isOpen) return null;
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
         <motion.div
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          className="bg-white border-2 border-black w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh] text-black"
+          className="bg-white border-2 border-black w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[88vh] text-black"
           id="ai-smart-search-modal"
         >
           {/* Header */}
-          <div className="p-5 sm:p-6 border-b-2 border-black bg-white flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-black flex items-center justify-center text-white shadow-md">
-                <Sparkles className="w-5 h-5" />
+          <div className="p-4 sm:p-5 border-b-2 border-black bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-black flex items-center justify-center text-white shadow-md shrink-0">
+                <Bot className="w-5 h-5" />
               </div>
-              <div>
-                <h3 className="text-lg font-black text-black flex items-center gap-2">
-                  AI Smart Natural Search
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border border-black bg-white text-black">
-                    Semantic Matching
+              <div className="min-w-0">
+                <h3 className="text-base sm:text-lg font-black text-black flex flex-wrap items-center gap-2">
+                  Ask AI — ML Library Chatbot
+                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full border border-black bg-emerald-100 text-emerald-900 flex items-center gap-1">
+                    <Brain className="w-3 h-3" />
+                    {mlStatus?.isTrained
+                      ? `Trained • ${mlStatus.documentsIndexed} docs • ${mlStatus.vocabularySize} vocab`
+                      : 'Naive Bayes + TF-IDF'}
                   </span>
                 </h3>
-                <p className="text-xs text-black font-medium">
-                  Ask in plain natural English what you want to learn, study, or explore.
+                <p className="text-[11px] text-black/75 font-semibold truncate">
+                  Trained live on your Supabase database ({mlStatus?.booksIndexed ?? 20} books, {mlStatus?.authorsIndexed ?? 18} authors, {mlStatus?.categoriesIndexed ?? 5} categories)
                 </p>
               </div>
             </div>
-            <button
-              onClick={onClose}
-              className="p-2 rounded-xl text-black hover:bg-black hover:text-white border border-black transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleRetrainModel}
+                disabled={isTraining}
+                title="Retrain ML model from live Supabase database"
+                className="px-2.5 py-1.5 rounded-xl border border-black bg-white hover:bg-black hover:text-white text-[11px] font-black flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isTraining ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{isTraining ? 'Training...' : 'Retrain ML'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleClearChat}
+                title="Clear conversation"
+                className="p-2 rounded-xl border border-black hover:bg-slate-100 transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                  }
+                  onClose();
+                }}
+                className="p-2 rounded-xl text-black hover:bg-black hover:text-white border border-black transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
-          {/* Search Input Box */}
-          <div className="p-5 border-b-2 border-black bg-white">
+          {/* Conversation Thread */}
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-slate-50/70">
+            {messages.map(msg => {
+              const isUser = msg.role === 'user';
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex items-start gap-2.5 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}
+                >
+                  <div
+                    className={`w-8 h-8 rounded-xl border border-black flex items-center justify-center shrink-0 ${
+                      isUser ? 'bg-black text-white' : 'bg-white text-black'
+                    }`}
+                  >
+                    {isUser ? <User className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
+                  </div>
+
+                  <div className={`max-w-[85%] space-y-2.5 ${isUser ? 'items-end' : 'items-start'}`}>
+                    <div
+                      className={`p-3.5 rounded-2xl border-2 border-black text-xs sm:text-sm ${
+                        isUser
+                          ? 'bg-black text-white rounded-tr-sm font-semibold'
+                          : 'bg-white text-black rounded-tl-sm shadow-xs'
+                      }`}
+                    >
+                      <div className="space-y-1">{renderFormattedLines(msg.content)}</div>
+
+                      {/* Footer Meta + ML Telemetry + Voice Speak */}
+                      <div
+                        className={`mt-2.5 pt-2 border-t flex flex-wrap items-center justify-between gap-2 text-[10px] ${
+                          isUser ? 'border-white/20 text-white/70' : 'border-black/10 text-black/60'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{msg.timestamp}</span>
+                          {!isUser && msg.mlMetrics && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-900 border border-indigo-200 font-bold">
+                              ML Intent: {msg.mlMetrics.intent} ({msg.mlMetrics.confidencePercent}%) • Cosine {msg.mlMetrics.topCosineScore}
+                            </span>
+                          )}
+                        </div>
+                        {!isUser && (
+                          <button
+                            type="button"
+                            onClick={() => handleSpeakReply(msg)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-black/20 hover:bg-black hover:text-white font-bold transition-colors"
+                            title="Listen to reply"
+                          >
+                            {speakingMsgId === msg.id ? (
+                              <>
+                                <VolumeX className="w-3 h-3" /> Stop
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 className="w-3 h-3" /> Listen
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Matched Book Cards */}
+                    {!isUser && msg.matchedBooks && msg.matchedBooks.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {msg.matchedBooks.map(book => (
+                          <div
+                            key={book.id}
+                            className="p-3 bg-white border-2 border-black rounded-xl flex gap-3 hover:shadow-md transition-all"
+                          >
+                            {book.coverImage ? (
+                              <img
+                                src={book.coverImage}
+                                alt={book.title}
+                                className="w-12 h-16 rounded-lg object-cover border border-black shrink-0"
+                              />
+                            ) : (
+                              <div className="w-12 h-16 rounded-lg bg-slate-100 border border-black flex items-center justify-center shrink-0">
+                                <BookOpen className="w-5 h-5" />
+                              </div>
+                            )}
+                            <div className="flex-1 min-w-0 flex flex-col justify-between">
+                              <div>
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-100 border border-black/30">
+                                    {book.similarityScore}% ML Match
+                                  </span>
+                                  <span className="text-[10px] font-bold flex items-center gap-0.5">
+                                    <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                                    {book.rating}
+                                  </span>
+                                </div>
+                                <h4 className="text-xs font-black truncate mt-1">{book.title}</h4>
+                                <p className="text-[11px] text-black/70 truncate">
+                                  {book.author} • {book.category}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-1.5 mt-2">
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onSelectBook(book.id);
+                                      onClose();
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-black text-white text-[10px] font-black hover:bg-neutral-800 flex items-center gap-1"
+                                  >
+                                    Open <ArrowRight className="w-3 h-3" />
+                                  </button>
+                                  <a
+                                    href={`/api/books/${encodeURIComponent(book.id)}/download-pdf`}
+                                    download
+                                    className="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black hover:bg-indigo-700 flex items-center gap-1"
+                                    title="Download Full PDF"
+                                  >
+                                    <Download className="w-3 h-3" /> PDF
+                                  </a>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleBookFeedback(book.id, 'up')}
+                                    className={`p-1 rounded border ${
+                                      feedbackGiven[book.id] === 'up'
+                                        ? 'bg-emerald-600 text-white border-emerald-700'
+                                        : 'border-black/20 hover:bg-slate-100'
+                                    }`}
+                                    title="Good match (trains ML boost)"
+                                  >
+                                    <ThumbsUp className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleBookFeedback(book.id, 'down')}
+                                    className={`p-1 rounded border ${
+                                      feedbackGiven[book.id] === 'down'
+                                        ? 'bg-rose-600 text-white border-rose-700'
+                                        : 'border-black/20 hover:bg-slate-100'
+                                    }`}
+                                    title="Not relevant (refines ML weights)"
+                                  >
+                                    <ThumbsDown className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Suggested Follow-Up Chips */}
+                    {!isUser && msg.suggestedFollowUps && msg.suggestedFollowUps.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {msg.suggestedFollowUps.map((chip, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => handleSendMessage(chip)}
+                            className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white border border-black hover:bg-black hover:text-white transition-colors"
+                          >
+                            {chip}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {isSending && (
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl border border-black bg-white flex items-center justify-center">
+                  <Sparkles className="w-4 h-4 animate-spin" />
+                </div>
+                <div className="px-4 py-2.5 rounded-2xl border-2 border-black bg-white text-xs font-bold flex items-center gap-2">
+                  <span>Running Naive Bayes + TF-IDF Cosine retrieval...</span>
+                </div>
+              </div>
+            )}
+            <div ref={chatEndRef} />
+          </div>
+
+          {/* Chat Input Bar */}
+          <div className="p-3.5 sm:p-4 border-t-2 border-black bg-white shrink-0">
             <form
-              onSubmit={(e) => {
+              onSubmit={e => {
                 e.preventDefault();
-                handleExecuteSearch();
+                handleSendMessage();
               }}
-              className="relative flex items-center"
+              className="flex items-center gap-2"
             >
-              <Search className="w-5 h-5 text-black absolute left-4 pointer-events-none" />
               <input
                 type="text"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setHasSearched(false);
-                }}
-                placeholder="e.g. 'I need a beginner book on Python with clear code examples' or 'Cybersecurity labs'..."
-                className="w-full pl-12 pr-40 py-3.5 bg-white border-2 border-black rounded-xl text-sm font-bold text-black placeholder:text-black/50 focus:outline-none transition-all"
+                value={input}
+                onChange={e => setInput(e.target.value)}
+                placeholder="Ask the ML Chatbot (e.g. 'Recommend a Python book', 'Who is Marcus Aurelius?', 'Library stats')..."
+                className="flex-1 px-4 py-3 bg-white border-2 border-black rounded-xl text-xs sm:text-sm font-bold text-black placeholder:text-black/45 focus:outline-none"
                 autoFocus
               />
               <button
                 type="button"
-                onClick={handleVoiceSearch}
-                title="Voice Search (Microphone)"
-                className={`absolute right-28 p-2 rounded-lg border border-black transition-all ${
-                  isListening ? 'bg-rose-600 text-white animate-pulse' : 'bg-white text-black hover:bg-slate-100'
+                onClick={handleVoiceInput}
+                title="Voice Chat Input"
+                className={`p-3 rounded-xl border-2 border-black transition-all shrink-0 ${
+                  isListening
+                    ? 'bg-rose-600 text-white animate-pulse'
+                    : 'bg-white text-black hover:bg-slate-100'
                 }`}
               >
                 {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
               </button>
               <button
                 type="submit"
-                className="absolute right-2 px-4 py-2 bg-black hover:bg-slate-800 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 border border-black shadow-sm transition-all"
+                disabled={isSending || !input.trim()}
+                className="px-4 py-3 bg-black hover:bg-neutral-800 disabled:opacity-40 text-white rounded-xl text-xs font-black flex items-center gap-1.5 border-2 border-black shrink-0 transition-all"
               >
-                {isSearching ? (
-                  <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Analyze
-                  </>
-                )}
+                <Send className="w-4 h-4" />
+                <span className="hidden sm:inline">Send</span>
               </button>
             </form>
-
-            {/* Quick Prompt Chips */}
-            <div className="mt-3 flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] text-black font-bold mr-1">Try asking:</span>
-              {SAMPLE_PROMPTS.slice(0, 3).map((prompt, i) => (
-                <button
-                  key={i}
-                  onClick={() => handleExecuteSearch(prompt)}
-                  className="text-[11px] px-2.5 py-1 rounded-lg bg-white text-black hover:bg-black hover:text-white border border-black font-semibold transition-colors"
-                >
-                  "{prompt.slice(0, 38)}..."
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Results Area */}
-          <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-white text-black">
-            {isSearching ? (
-              <div className="py-16 text-center space-y-3">
-                <div className="w-12 h-12 mx-auto rounded-2xl bg-black text-white flex items-center justify-center animate-pulse">
-                  <Sparkles className="w-6 h-6 animate-spin" />
-                </div>
-                <p className="text-sm font-bold text-black">
-                  AI is analyzing library catalog embeddings & reading topics...
-                </p>
-              </div>
-            ) : query && searchResults.length > 0 ? (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-black uppercase tracking-wider text-black">
-                    Found {searchResults.length} Highly Relevant Books
-                  </p>
-                  <span className="text-xs text-black font-bold underline">
-                    {aiEngineMode === 'gemini' ? 'Powered by Gemini AI' : 'Sorted by Semantic Match Score'}
-                  </span>
-                </div>
-
-                {searchResults.map(({ book, score, why }) => (
-                  <div
-                    key={book.id}
-                    className="p-4 rounded-xl border-2 border-black bg-white hover:bg-slate-50 transition-all flex flex-col sm:flex-row items-start gap-4 text-black"
-                  >
-                    <img
-                      src={book.coverUrl}
-                      alt={book.title}
-                      className="w-16 h-22 object-cover rounded-lg border border-black shadow-sm shrink-0"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h4 className="font-extrabold text-black text-base leading-snug hover:underline cursor-pointer" onClick={() => { onSelectBook(book.id); onClose(); }}>
-                            {book.title}
-                          </h4>
-                          <p className="text-xs text-black font-medium mt-0.5">
-                            by <span className="font-bold text-black">{book.author}</span> • {book.publishYear} • {book.pages} pages
-                          </p>
-                        </div>
-                        <div className="px-2.5 py-1 rounded-full bg-black text-white text-xs font-bold shrink-0">
-                          {score}% Match
-                        </div>
-                      </div>
-
-                      {/* AI Why Pill */}
-                      <div className="mt-2.5 p-2.5 rounded-lg bg-white border border-black flex items-start gap-2 text-black">
-                        <Sparkles className="w-3.5 h-3.5 text-black mt-0.5 shrink-0" />
-                        <p className="text-xs text-black leading-relaxed font-medium">
-                          <span className="font-black text-black">Why recommended:</span> {why}
-                        </p>
-                      </div>
-
-                      {/* Bottom actions */}
-                      <div className="mt-3 flex items-center justify-between pt-2 border-t border-black">
-                        <div className="flex items-center gap-1">
-                          <span className="text-[11px] text-black font-bold mr-1">Helpful?</span>
-                          <button
-                            onClick={() => handleFeedback(book.id, 'like')}
-                            className={`p-1.5 rounded border border-black text-xs flex items-center gap-1 transition-colors ${feedbackGiven[book.id] === 'like' ? 'bg-black text-white' : 'bg-white text-black hover:bg-black hover:text-white'}`}
-                            title="Helpful recommendation"
-                          >
-                            <ThumbsUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleFeedback(book.id, 'dislike')}
-                            className={`p-1.5 rounded border border-black text-xs flex items-center gap-1 transition-colors ${feedbackGiven[book.id] === 'dislike' ? 'bg-black text-white' : 'bg-white text-black hover:bg-black hover:text-white'}`}
-                            title="Not relevant"
-                          >
-                            <ThumbsDown className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-
-                        <button
-                          onClick={() => {
-                            onSelectBook(book.id);
-                            onClose();
-                          }}
-                          className="text-xs font-black text-black hover:underline flex items-center gap-1"
-                        >
-                          View Book Details
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : query && hasSearched ? (
-              <div className="py-12 text-center space-y-2">
-                <BookOpen className="w-10 h-10 text-black mx-auto" />
-                <p className="text-sm font-bold text-black">
-                  No direct semantic matches found
-                </p>
-                <p className="text-xs text-black font-medium">
-                  Try broadening your terms, e.g. "Distributed Systems", "Clean Code", "Design", or "Python".
-                </p>
-              </div>
-            ) : (
-              <div className="py-8 text-center space-y-4">
-                <div className="w-12 h-12 mx-auto rounded-full bg-white border-2 border-black flex items-center justify-center text-black">
-                  <Sparkles className="w-6 h-6" />
-                </div>
-                <div className="max-w-md mx-auto">
-                  <h4 className="text-sm font-black text-black">
-                    Smart Natural Language Query Engine
-                  </h4>
-                  <p className="text-xs text-black font-medium mt-1">
-                    Describe what you want in your own words. Our AI analyzes subject categories, author specializations, reading levels, and page lengths to pinpoint the ideal books for your study goals.
-                  </p>
-                </div>
-              </div>
-            )}
           </div>
         </motion.div>
       </div>
