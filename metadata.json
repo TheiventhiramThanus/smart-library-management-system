@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Remix Remix Remix Remix Remix Smart Library Management System",
+  "description": "Modern, responsive Smart Library Management System with role-based access, digital e-reader, AI-powered recommendations \u0026 smart search, reading analytics, goals, tasks, and full librarian/admin management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

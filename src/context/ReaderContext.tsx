@@ -1,0 +1,296 @@
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { Book, Bookmark, Highlight, ReadingProgress } from '../types';
+import { useLibrary } from './LibraryContext';
+
+export type ReaderTheme = 'light' | 'sepia' | 'dark' | 'slate' | 'oled';
+export type ReaderFont = 'serif' | 'sans' | 'mono' | 'opendyslexic';
+
+interface ReaderContextType {
+  activeBook: Book | null;
+  isOpen: boolean;
+  currentPage: number;
+  totalPages: number;
+  theme: ReaderTheme;
+  font: ReaderFont;
+  fontSize: number;
+  lineHeight: number;
+  marginWidth: number;
+  isTwoPageMode: boolean;
+  isSpeechActive: boolean;
+  timeSpentSeconds: number;
+  currentWpm: number;
+  openReader: (book: Book, startPage?: number) => void;
+  closeReader: () => void;
+  goToPage: (page: number) => void;
+  nextPage: () => void;
+  prevPage: () => void;
+  setTheme: (theme: ReaderTheme) => void;
+  setFont: (font: ReaderFont) => void;
+  setFontSize: (size: number) => void;
+  setLineHeight: (height: number) => void;
+  setMarginWidth: (width: number) => void;
+  setIsTwoPageMode: (twoPage: boolean) => void;
+  toggleSpeech: () => void;
+  addBookmark: (note?: string) => void;
+  removeBookmark: (bookmarkId: string) => void;
+  addHighlight: (text: string, color?: Highlight['color'], note?: string) => void;
+  removeHighlight: (highlightId: string) => void;
+  activeBookmarks: Bookmark[];
+  activeHighlights: Highlight[];
+  currentChapterTitle: string;
+}
+
+const ReaderContext = createContext<ReaderContextType | undefined>(undefined);
+
+export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { getUserLibraryItem, myLibrary, addToLibrary } = useLibrary();
+
+  const [activeBook, setActiveBook] = useState<Book | null>(null);
+  const [isOpen, setIsOpen] = useState<boolean>(false);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [totalPages, setTotalPages] = useState<number>(100);
+
+  // Reader Settings
+  const [theme, setTheme] = useState<ReaderTheme>('light');
+  const [font, setFont] = useState<ReaderFont>('sans');
+  const [fontSize, setFontSize] = useState<number>(18);
+  const [lineHeight, setLineHeight] = useState<number>(1.6);
+  const [marginWidth, setMarginWidth] = useState<number>(64);
+  const [isTwoPageMode, setIsTwoPageMode] = useState<boolean>(false);
+
+  // Timer & Progress
+  const [timeSpentSeconds, setTimeSpentSeconds] = useState<number>(0);
+  const [currentWpm, setCurrentWpm] = useState<number>(240);
+  const [isSpeechActive, setIsSpeechActive] = useState<boolean>(false);
+
+  // Bookmarks and highlights
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [highlights, setHighlights] = useState<Highlight[]>([]);
+
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Timer effect
+  useEffect(() => {
+    if (isOpen && activeBook) {
+      timerRef.current = setInterval(() => {
+        setTimeSpentSeconds(prev => prev + 1);
+      }, 1000);
+    } else {
+      if (timerRef.current) clearInterval(timerRef.current);
+    }
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [isOpen, activeBook]);
+
+  // Sync back progress to library item
+  useEffect(() => {
+    if (activeBook && isOpen) {
+      const percentage = Math.min(100, Math.round((currentPage / (totalPages || 1)) * 100));
+      // Save to localStorage or context
+      const savedProgress: ReadingProgress = {
+        bookId: activeBook.id,
+        currentPage,
+        totalPages,
+        percentage,
+        timeSpentSeconds,
+        lastReadAt: new Date().toISOString(),
+        status: percentage >= 100 ? 'completed' : 'reading',
+        speedWpm: currentWpm,
+        bookmarks,
+        highlights
+      };
+
+      const key = `reader_progress_${activeBook.id}`;
+      localStorage.setItem(key, JSON.stringify(savedProgress));
+    }
+  }, [currentPage, totalPages, timeSpentSeconds, bookmarks, highlights, activeBook, isOpen, currentWpm]);
+
+  const openReader = (book: Book, startPage?: number) => {
+    setActiveBook(book);
+    const existing = getUserLibraryItem(book.id);
+    const chaptersCount = book.chapters?.length || 1;
+    const computedTotal = book.pages || chaptersCount * 25;
+    setTotalPages(computedTotal);
+
+    if (startPage !== undefined) {
+      setCurrentPage(startPage);
+    } else if (existing?.progress?.currentPage) {
+      setCurrentPage(existing.progress.currentPage);
+    } else {
+      // Check stored
+      const stored = localStorage.getItem(`reader_progress_${book.id}`);
+      if (stored) {
+        try {
+          const parsed: ReadingProgress = JSON.parse(stored);
+          setCurrentPage(parsed.currentPage || 1);
+          setBookmarks(parsed.bookmarks || []);
+          setHighlights(parsed.highlights || []);
+          setTimeSpentSeconds(parsed.timeSpentSeconds || 0);
+        } catch {
+          setCurrentPage(1);
+        }
+      } else {
+        setCurrentPage(1);
+      }
+    }
+
+    if (existing?.progress?.bookmarks) {
+      setBookmarks(existing.progress.bookmarks);
+    }
+    if (existing?.progress?.highlights) {
+      setHighlights(existing.progress.highlights);
+    }
+
+    // Ensure it's in user library reading shelf
+    if (!existing) {
+      addToLibrary(book.id, 'reading');
+    }
+
+    setIsOpen(true);
+  };
+
+  const closeReader = () => {
+    if (window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeechActive(false);
+    setIsOpen(false);
+  };
+
+  const goToPage = (page: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, page));
+    setCurrentPage(clamped);
+  };
+
+  const nextPage = () => {
+    if (currentPage < totalPages) {
+      setCurrentPage(prev => Math.min(totalPages, prev + (isTwoPageMode ? 2 : 1)));
+    }
+  };
+
+  const prevPage = () => {
+    if (currentPage > 1) {
+      setCurrentPage(prev => Math.max(1, prev - (isTwoPageMode ? 2 : 1)));
+    }
+  };
+
+  const getCurrentChapterTitle = (): string => {
+    if (!activeBook || !activeBook.chapters) return 'Preface';
+    const chapters = activeBook.chapters;
+    let title = chapters[0]?.title || 'Chapter 1';
+    for (const chap of chapters) {
+      if (currentPage >= chap.pageNumber) {
+        title = chap.title;
+      }
+    }
+    return title;
+  };
+
+  const addBookmark = (note?: string) => {
+    if (!activeBook) return;
+    const newBm: Bookmark = {
+      id: `bm-${Date.now()}`,
+      bookId: activeBook.id,
+      page: currentPage,
+      chapterTitle: getCurrentChapterTitle(),
+      createdAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      note: note || `Page ${currentPage}`
+    };
+    setBookmarks(prev => [newBm, ...prev]);
+  };
+
+  const removeBookmark = (bookmarkId: string) => {
+    setBookmarks(prev => prev.filter(b => b.id !== bookmarkId));
+  };
+
+  const addHighlight = (text: string, color: Highlight['color'] = 'yellow', note?: string) => {
+    if (!activeBook) return;
+    const newHl: Highlight = {
+      id: `hl-${Date.now()}`,
+      bookId: activeBook.id,
+      page: currentPage,
+      text,
+      color,
+      note,
+      createdAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+    };
+    setHighlights(prev => [newHl, ...prev]);
+  };
+
+  const removeHighlight = (highlightId: string) => {
+    setHighlights(prev => prev.filter(h => h.id !== highlightId));
+  };
+
+  const toggleSpeech = () => {
+    if (!('speechSynthesis' in window)) {
+      alert('Text-to-speech is not supported in this browser.');
+      return;
+    }
+
+    if (isSpeechActive) {
+      window.speechSynthesis.cancel();
+      setIsSpeechActive(false);
+    } else {
+      // Find current readable text
+      const chap = activeBook?.chapters?.find(c => currentPage >= c.pageNumber) || activeBook?.chapters?.[0];
+      const textToRead = chap ? `${chap.title}. ${chap.content}` : `${activeBook?.title}. ${activeBook?.description}`;
+      const utterance = new SpeechSynthesisUtterance(textToRead);
+      utterance.rate = 1.0;
+      utterance.pitch = 1.0;
+      utterance.onend = () => setIsSpeechActive(false);
+      utterance.onerror = () => setIsSpeechActive(false);
+      window.speechSynthesis.speak(utterance);
+      setIsSpeechActive(true);
+    }
+  };
+
+  return (
+    <ReaderContext.Provider
+      value={{
+        activeBook,
+        isOpen,
+        currentPage,
+        totalPages,
+        theme,
+        font,
+        fontSize,
+        lineHeight,
+        marginWidth,
+        isTwoPageMode,
+        isSpeechActive,
+        timeSpentSeconds,
+        currentWpm,
+        openReader,
+        closeReader,
+        goToPage,
+        nextPage,
+        prevPage,
+        setTheme,
+        setFont,
+        setFontSize,
+        setLineHeight,
+        setMarginWidth,
+        setIsTwoPageMode,
+        toggleSpeech,
+        addBookmark,
+        removeBookmark,
+        addHighlight,
+        removeHighlight,
+        activeBookmarks: bookmarks,
+        activeHighlights: highlights,
+        currentChapterTitle: getCurrentChapterTitle()
+      }}
+    >
+      {children}
+    </ReaderContext.Provider>
+  );
+};
+
+export const useReader = () => {
+  const context = useContext(ReaderContext);
+  if (!context) {
+    throw new Error('useReader must be used within a ReaderProvider');
+  }
+  return context;
+};

@@ -1,0 +1,553 @@
+import { config } from "dotenv";
+config({ path: '.env', override: true }); // Load and override system environment variables
+
+import express from "express";
+import path from "path";
+import { createServer as createViteServer } from "vite";
+import { db } from "./src/db/index";
+import { books, authors, categories, digitalResources, reviews, borrowRecords, userLibrary, users } from "./src/db/schema";
+import { eq, desc } from "drizzle-orm";
+import { seedDatabase } from "./src/db/seed";
+
+function safeJsonParse<T>(val: any, fallback: T): T {
+  if (typeof val !== 'string') return val ?? fallback;
+  try {
+    return JSON.parse(val);
+  } catch {
+    return fallback;
+  }
+}
+
+async function startServer() {
+  const app = express();
+  const PORT = 3000;
+
+  app.use(express.json({ limit: '10mb' }));
+
+  // Allow mobile app (Expo Go / React Native / Expo Web) to reach Express APIs
+  app.use((req, res, next) => {
+    res.header("Access-Control-Allow-Origin", "*");
+    res.header("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
+    res.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    if (req.method === "OPTIONS") {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
+  // Auto-seed if books table is empty
+  try {
+    const existingBooks = await db.select().from(books).limit(1);
+    if (!existingBooks || existingBooks.length === 0) {
+      console.log("No books found in database, auto-seeding...");
+      await seedDatabase();
+    }
+  } catch (err) {
+    console.warn("Auto-seed check note:", err);
+  }
+
+  // --- API ROUTES ---
+
+  // Health check
+  app.get("/api/health", (req, res) => {
+    res.json({ status: "ok", database: "connected" });
+  });
+
+  // Seed endpoint
+  app.post("/api/seed", async (req, res) => {
+    try {
+      await seedDatabase();
+      res.json({ success: true, message: "Database seeded successfully" });
+    } catch (err: any) {
+      console.error("Seed error:", err);
+      res.status(500).json({ error: err.message || "Failed to seed database" });
+    }
+  });
+
+  // 1. Books API
+  app.get("/api/books", async (req, res) => {
+    try {
+      const rows = await db.select({
+        id: books.id,
+        title: books.title,
+        subtitle: books.subtitle,
+        author: books.author,
+        authorId: books.authorId,
+        authorBio: books.authorBio,
+        isbn: books.isbn,
+        isbn13: books.isbn13,
+        callNumber: books.callNumber,
+        publisher: books.publisher,
+        publishYear: books.publishYear,
+        edition: books.edition,
+        pages: books.pages,
+        language: books.language,
+        category: books.category,
+        categoryId: books.categoryId,
+        subcategory: books.subcategory,
+        tags: books.tags,
+        difficulty: books.difficulty,
+        readingLevel: books.readingLevel,
+        coverUrl: books.coverUrl,
+        description: books.description,
+        shortDescription: books.shortDescription,
+        excerpt: books.excerpt,
+        rating: books.rating,
+        reviewCount: books.reviewCount,
+        isAvailable: books.isAvailable,
+        totalCopies: books.totalCopies,
+        availableCopies: books.availableCopies,
+        format: books.format,
+        isFeatured: books.isFeatured,
+        isTrending: books.isTrending,
+        isNewArrival: books.isNewArrival,
+        locationShelf: books.locationShelf,
+        tableOfContents: books.tableOfContents,
+        chapters: books.chapters,
+        digitalFileUrl: books.digitalFileUrl,
+        authorName: authors.name,
+        authorAvatar: authors.avatar,
+        categoryName: categories.name,
+      })
+      .from(books)
+      .leftJoin(authors, eq(books.authorId, authors.id))
+      .leftJoin(categories, eq(books.categoryId, categories.id));
+
+      const parsedBooks = rows.map(b => ({
+        ...b,
+        author: b.author || b.authorName || 'Unknown Author',
+        category: b.category || b.categoryName || 'General',
+        tags: safeJsonParse(b.tags, []),
+        tableOfContents: safeJsonParse(b.tableOfContents, []),
+        chapters: safeJsonParse(b.chapters, []),
+      }));
+
+      res.json(parsedBooks);
+    } catch (error) {
+      console.error("Error fetching books:", error);
+      res.status(500).json({ error: "Failed to fetch books" });
+    }
+  });
+
+  app.get("/api/books/:id", async (req, res) => {
+    try {
+      const rows = await db.select().from(books).where(eq(books.id, req.params.id));
+      if (!rows || rows.length === 0) {
+        return res.status(404).json({ error: "Book not found" });
+      }
+      const b = rows[0];
+      res.json({
+        ...b,
+        tags: safeJsonParse(b.tags, []),
+        tableOfContents: safeJsonParse(b.tableOfContents, []),
+        chapters: safeJsonParse(b.chapters, []),
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch book" });
+    }
+  });
+
+  app.post("/api/books", async (req, res) => {
+    try {
+      const payload = { ...req.body };
+      if (Array.isArray(payload.tags)) payload.tags = JSON.stringify(payload.tags);
+      if (Array.isArray(payload.tableOfContents)) payload.tableOfContents = JSON.stringify(payload.tableOfContents);
+      if (Array.isArray(payload.chapters)) payload.chapters = JSON.stringify(payload.chapters);
+
+      const inserted = await db.insert(books).values(payload).returning();
+      const b = inserted[0];
+      res.json({
+        ...b,
+        tags: safeJsonParse(b.tags, []),
+        tableOfContents: safeJsonParse(b.tableOfContents, []),
+        chapters: safeJsonParse(b.chapters, []),
+      });
+    } catch (error) {
+      console.error("Failed to create book:", error);
+      res.status(500).json({ error: "Failed to create book" });
+    }
+  });
+
+  app.put("/api/books/:id", async (req, res) => {
+    try {
+      const payload = { ...req.body };
+      delete payload.id;
+      delete payload.authorName;
+      delete payload.categoryName;
+      delete payload.authorAvatar;
+      if (Array.isArray(payload.tags)) payload.tags = JSON.stringify(payload.tags);
+      if (Array.isArray(payload.tableOfContents)) payload.tableOfContents = JSON.stringify(payload.tableOfContents);
+      if (Array.isArray(payload.chapters)) payload.chapters = JSON.stringify(payload.chapters);
+
+      const updated = await db.update(books).set(payload).where(eq(books.id, req.params.id)).returning();
+      if (!updated || updated.length === 0) {
+        return res.status(404).json({ error: "Book not found" });
+      }
+      const b = updated[0];
+      res.json({
+        ...b,
+        tags: safeJsonParse(b.tags, []),
+        tableOfContents: safeJsonParse(b.tableOfContents, []),
+        chapters: safeJsonParse(b.chapters, []),
+      });
+    } catch (error) {
+      console.error("Failed to update book:", error);
+      res.status(500).json({ error: "Failed to update book" });
+    }
+  });
+
+  app.delete("/api/books/:id", async (req, res) => {
+    try {
+      await db.delete(books).where(eq(books.id, req.params.id));
+      res.json({ success: true, message: "Book deleted" });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete book" });
+    }
+  });
+
+  // 2. Authors API
+  app.get("/api/authors", async (req, res) => {
+    try {
+      const rows = await db.select().from(authors);
+      const parsed = rows.map(a => ({
+        id: a.authorId || `author-${a.id}`,
+        dbId: a.id,
+        name: a.name,
+        role: a.role || 'Author & Academic',
+        bio: a.bio,
+        avatar: a.avatar || 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=400&q=80',
+        coverImage: a.coverImage,
+        nationality: a.nationality,
+        country: a.country || a.nationality,
+        affiliation: a.affiliation,
+        genres: safeJsonParse(a.genres, []),
+        categories: safeJsonParse(a.categories, []),
+        notableWorks: safeJsonParse(a.notableWorks, []),
+        awards: safeJsonParse(a.awards, []),
+        rating: a.rating ?? 4.8,
+        followersCount: a.followersCount ?? 1200,
+        totalBooks: a.totalBooks ?? 1,
+        totalReads: a.totalReads ?? 4500,
+        popularityScore: a.popularityScore ?? 85,
+        mostPopularBook: a.mostPopularBook,
+        isActive: a.isActive ?? true,
+        email: a.email,
+        quote: a.quote,
+        website: a.website,
+        born: a.born,
+      }));
+      res.json(parsed);
+    } catch (error) {
+      console.error("Error fetching authors:", error);
+      res.status(500).json({ error: "Failed to fetch authors" });
+    }
+  });
+
+  app.post("/api/authors", async (req, res) => {
+    try {
+      const payload = { ...req.body };
+      if (Array.isArray(payload.genres)) payload.genres = JSON.stringify(payload.genres);
+      if (Array.isArray(payload.categories)) payload.categories = JSON.stringify(payload.categories);
+      if (Array.isArray(payload.notableWorks)) payload.notableWorks = JSON.stringify(payload.notableWorks);
+      if (Array.isArray(payload.awards)) payload.awards = JSON.stringify(payload.awards);
+      const inserted = await db.insert(authors).values(payload).returning();
+      res.json(inserted[0]);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create author" });
+    }
+  });
+
+  app.put("/api/authors/:id", async (req, res) => {
+    try {
+      const payload = { ...req.body };
+      if (Array.isArray(payload.genres)) payload.genres = JSON.stringify(payload.genres);
+      if (Array.isArray(payload.categories)) payload.categories = JSON.stringify(payload.categories);
+      if (Array.isArray(payload.notableWorks)) payload.notableWorks = JSON.stringify(payload.notableWorks);
+      if (Array.isArray(payload.awards)) payload.awards = JSON.stringify(payload.awards);
+      const idNum = parseInt(req.params.id, 10);
+      const updated = isNaN(idNum) 
+        ? await db.update(authors).set(payload).where(eq(authors.authorId, req.params.id)).returning()
+        : await db.update(authors).set(payload).where(eq(authors.id, idNum)).returning();
+      res.json(updated[0]);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update author" });
+    }
+  });
+
+  app.delete("/api/authors/:id", async (req, res) => {
+    try {
+      const idNum = parseInt(req.params.id, 10);
+      if (isNaN(idNum)) {
+        await db.delete(authors).where(eq(authors.authorId, req.params.id));
+      } else {
+        await db.delete(authors).where(eq(authors.id, idNum));
+      }
+      res.json({ success: true, message: "Author deleted" });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete author" });
+    }
+  });
+
+  // 3. Categories API
+  app.get("/api/categories", async (req, res) => {
+    try {
+      const rows = await db.select().from(categories);
+      const parsed = rows.map(c => ({
+        id: c.slug || `cat-${c.id}`,
+        dbId: c.id,
+        name: c.name,
+        iconName: c.iconName || 'BookOpen',
+        coverImage: c.coverImage,
+        shortDescription: c.shortDescription,
+        description: c.description,
+        bookCount: c.bookCount ?? 0,
+        status: c.status || 'active',
+        isActive: c.isActive ?? true,
+        displayOrder: c.displayOrder ?? 1,
+        subcategories: safeJsonParse(c.subcategories, []),
+        featuredAuthors: safeJsonParse(c.featuredAuthors, []),
+        topics: safeJsonParse(c.topics, []),
+        relatedCategories: safeJsonParse(c.relatedCategories, []),
+        activeLearners: c.activeLearners ?? 1000,
+        avgRating: c.avgRating ?? 4.8,
+        newThisMonth: c.newThisMonth ?? 0,
+      }));
+      res.json(parsed);
+    } catch (error) {
+      console.error("Error fetching categories:", error);
+      res.status(500).json({ error: "Failed to fetch categories" });
+    }
+  });
+
+  app.post("/api/categories", async (req, res) => {
+    try {
+      const payload = { ...req.body };
+      if (Array.isArray(payload.subcategories)) payload.subcategories = JSON.stringify(payload.subcategories);
+      if (Array.isArray(payload.featuredAuthors)) payload.featuredAuthors = JSON.stringify(payload.featuredAuthors);
+      if (Array.isArray(payload.topics)) payload.topics = JSON.stringify(payload.topics);
+      if (Array.isArray(payload.relatedCategories)) payload.relatedCategories = JSON.stringify(payload.relatedCategories);
+      const inserted = await db.insert(categories).values(payload).returning();
+      res.json(inserted[0]);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create category" });
+    }
+  });
+
+  app.put("/api/categories/:id", async (req, res) => {
+    try {
+      const payload = { ...req.body };
+      if (Array.isArray(payload.subcategories)) payload.subcategories = JSON.stringify(payload.subcategories);
+      if (Array.isArray(payload.featuredAuthors)) payload.featuredAuthors = JSON.stringify(payload.featuredAuthors);
+      if (Array.isArray(payload.topics)) payload.topics = JSON.stringify(payload.topics);
+      if (Array.isArray(payload.relatedCategories)) payload.relatedCategories = JSON.stringify(payload.relatedCategories);
+      const idNum = parseInt(req.params.id, 10);
+      const updated = isNaN(idNum)
+        ? await db.update(categories).set(payload).where(eq(categories.slug, req.params.id)).returning()
+        : await db.update(categories).set(payload).where(eq(categories.id, idNum)).returning();
+      res.json(updated[0]);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update category" });
+    }
+  });
+
+  app.delete("/api/categories/:id", async (req, res) => {
+    try {
+      const idNum = parseInt(req.params.id, 10);
+      if (isNaN(idNum)) {
+        await db.delete(categories).where(eq(categories.slug, req.params.id));
+      } else {
+        await db.delete(categories).where(eq(categories.id, idNum));
+      }
+      res.json({ success: true, message: "Category deleted" });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete category" });
+    }
+  });
+
+  // 4. Digital Resources API
+  app.get("/api/digital-resources", async (req, res) => {
+    try {
+      const rows = await db.select().from(digitalResources);
+      res.json(rows);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch digital resources" });
+    }
+  });
+
+  app.post("/api/digital-resources", async (req, res) => {
+    try {
+      const inserted = await db.insert(digitalResources).values(req.body).returning();
+      res.json(inserted[0]);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create digital resource" });
+    }
+  });
+
+  app.put("/api/digital-resources/:id", async (req, res) => {
+    try {
+      const updated = await db.update(digitalResources).set(req.body).where(eq(digitalResources.id, req.params.id)).returning();
+      res.json(updated[0]);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update digital resource" });
+    }
+  });
+
+  app.delete("/api/digital-resources/:id", async (req, res) => {
+    try {
+      await db.delete(digitalResources).where(eq(digitalResources.id, req.params.id));
+      res.json({ success: true, message: "Resource deleted" });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete digital resource" });
+    }
+  });
+
+  // 5. Reviews API
+  app.get("/api/reviews", async (req, res) => {
+    try {
+      const rows = await db.select().from(reviews).orderBy(desc(reviews.createdAt));
+      const parsed = rows.map(r => ({
+        id: `rev-${r.id}`,
+        dbId: r.id,
+        bookId: r.bookId,
+        userId: r.userId,
+        userName: r.userName || 'Library Reader',
+        userAvatar: r.userAvatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
+        userRole: r.userRole || 'Student',
+        rating: r.rating,
+        title: 'Review',
+        comment: r.comment || '',
+        createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString(),
+        likes: r.likes ?? 0,
+        helpfulCount: r.helpfulCount ?? 0,
+        isVerifiedBorrower: true,
+      }));
+      res.json(parsed);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch reviews" });
+    }
+  });
+
+  app.post("/api/reviews", async (req, res) => {
+    try {
+      const inserted = await db.insert(reviews).values({
+        bookId: req.body.bookId,
+        userId: req.body.userId || 'usr-alex-chen',
+        userName: req.body.userName,
+        userAvatar: req.body.userAvatar,
+        userRole: req.body.userRole || 'Student',
+        rating: req.body.rating,
+        comment: req.body.comment || req.body.content || '',
+        likes: req.body.likes || 0,
+        helpfulCount: req.body.helpfulCount || 0,
+      }).returning();
+      res.json(inserted[0]);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to add review" });
+    }
+  });
+
+  // 6. Borrow Records API
+  app.get("/api/borrow-records", async (req, res) => {
+    try {
+      const rows = await db.select().from(borrowRecords).orderBy(desc(borrowRecords.borrowDate));
+      const parsed = rows.map(br => ({
+        id: br.recordId || `br-${br.id}`,
+        dbId: br.id,
+        bookId: br.bookId,
+        bookTitle: br.bookTitle,
+        bookCover: br.bookCover,
+        userId: br.userId,
+        userName: br.userName,
+        userEmail: br.userEmail,
+        borrowDate: br.borrowDate ? new Date(br.borrowDate).toISOString() : new Date().toISOString(),
+        dueDate: br.dueDate ? new Date(br.dueDate).toISOString() : new Date().toISOString(),
+        returnDate: br.returnDate ? new Date(br.returnDate).toISOString() : undefined,
+        status: br.status || 'active',
+        renewalCount: br.renewalCount ?? 0,
+        fineAmount: br.fineAmount ?? 0,
+        finePaid: br.finePaid ?? false,
+      }));
+      res.json(parsed);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch borrow records" });
+    }
+  });
+
+  app.post("/api/borrow-records", async (req, res) => {
+    try {
+      const inserted = await db.insert(borrowRecords).values({
+        recordId: req.body.id || `br-${Date.now()}`,
+        bookId: req.body.bookId,
+        bookTitle: req.body.bookTitle,
+        bookCover: req.body.bookCover,
+        userId: req.body.userId || 'usr-alex-chen',
+        userName: req.body.userName || 'Alex Chen',
+        userEmail: req.body.userEmail || 'alex.chen@university.edu',
+        borrowDate: req.body.borrowDate ? new Date(req.body.borrowDate) : new Date(),
+        dueDate: req.body.dueDate ? new Date(req.body.dueDate) : new Date(Date.now() + 14 * 86400000),
+        status: req.body.status || 'active',
+        renewalCount: req.body.renewalCount || 0,
+        fineAmount: req.body.fineAmount || 0,
+        finePaid: req.body.finePaid || false,
+      }).returning();
+      res.json(inserted[0]);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create borrow record" });
+    }
+  });
+
+  app.put("/api/borrow-records/:id", async (req, res) => {
+    try {
+      const payload: any = { ...req.body };
+      delete payload.id;
+      delete payload.dbId;
+      if (payload.borrowDate) payload.borrowDate = new Date(payload.borrowDate);
+      if (payload.dueDate) payload.dueDate = new Date(payload.dueDate);
+      if (payload.returnDate) payload.returnDate = new Date(payload.returnDate);
+
+      const idNum = parseInt(req.params.id, 10);
+      const updated = isNaN(idNum)
+        ? await db.update(borrowRecords).set(payload).where(eq(borrowRecords.recordId, req.params.id)).returning()
+        : await db.update(borrowRecords).set(payload).where(eq(borrowRecords.id, idNum)).returning();
+      res.json(updated[0]);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update borrow record" });
+    }
+  });
+
+  // 7. Users API
+  app.get("/api/users", async (req, res) => {
+    try {
+      const rows = await db.select().from(users);
+      const parsed = rows.map(u => ({
+        ...u,
+        preferences: safeJsonParse(u.preferences, {}),
+      }));
+      res.json(parsed);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch users" });
+    }
+  });
+
+  // Vite middleware for development
+  if (process.env.NODE_ENV !== "production") {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();
+

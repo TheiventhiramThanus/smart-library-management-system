@@ -1,0 +1,23 @@
+export const COLORS = {
+  // Exact SmartLibrary Web High-Contrast Black & White Palette
+  primary: '#000000',
+  primaryDark: '#171717',
+  primaryLight: '#F1F5F9',
+  accent: '#4F46E5',
+  black: '#000000',
+  slate900: '#000000',
+  slate800: '#1E293B',
+  slate600: '#475569',
+  slate400: '#64748B',
+  slate200: '#000000',
+  borderSubtle: '#CBD5E1',
+  slate100: '#F1F5F9',
+  background: '#F6F8FC',
+  white: '#FFFFFF',
+  success: '#059669',
+  successLight: '#ECFDF5',
+  warning: '#D97706',
+  warningLight: '#FFFBEB',
+  danger: '#DC2626',
+  dangerLight: '#FEF2F2',
+};
