@@ -2,6 +2,7 @@ import { config } from "dotenv";
 config({ path: '.env', override: true }); // Load and override system environment variables
 
 import express from "express";
+import fs from "fs";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { db } from "./src/db/index";
@@ -31,7 +32,14 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '50mb' }));
+
+  // Real local storage for Admin-uploaded book files (PDF, EPUB, TXT, cover images)
+  const uploadsDir = path.join(process.cwd(), 'uploads');
+  if (!fs.existsSync(uploadsDir)) {
+    fs.mkdirSync(uploadsDir, { recursive: true });
+  }
+  app.use('/uploads', express.static(uploadsDir));
 
   // Allow mobile app (Expo Go / React Native / Expo Web) to reach Express APIs
   app.use((req, res, next) => {
@@ -724,6 +732,59 @@ async function startServer() {
       runAutomationSweep([]);
     }
   }, 60000);
+
+  // 13. Real Book & Cover File Upload API
+  const ALLOWED_UPLOAD_EXTS = new Set(['.pdf', '.epub', '.txt', '.md', '.png', '.jpg', '.jpeg', '.webp']);
+
+  app.post("/api/upload-book-file", (req, res) => {
+    try {
+      const { fileName, contentBase64, mimeType } = req.body || {};
+      if (!fileName || !contentBase64) {
+        return res.status(400).json({ error: "fileName and contentBase64 are required" });
+      }
+      const ext = path.extname(String(fileName)).toLowerCase();
+      if (!ALLOWED_UPLOAD_EXTS.has(ext)) {
+        return res.status(400).json({ error: `Unsupported file type: ${ext}` });
+      }
+      const baseName = path
+        .basename(String(fileName), ext)
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 60);
+      const savedName = `${Date.now()}-${baseName}${ext}`;
+      const cleaned = String(contentBase64).replace(/^data:[^;]+;base64,/, '');
+      const buffer = Buffer.from(cleaned, 'base64');
+      fs.writeFileSync(path.join(uploadsDir, savedName), buffer);
+
+      res.json({
+        url: `/uploads/${savedName}`,
+        fileName: String(fileName),
+        savedName,
+        fileSize: `${(buffer.length / (1024 * 1024)).toFixed(2)} MB`,
+        bytes: buffer.length,
+        mimeType: mimeType || 'application/octet-stream',
+      });
+    } catch (err) {
+      console.error("File upload error:", err);
+      res.status(500).json({ error: "Failed to save uploaded file" });
+    }
+  });
+
+  app.get("/api/uploads", (req, res) => {
+    try {
+      const files = fs.readdirSync(uploadsDir).map(name => {
+        const stat = fs.statSync(path.join(uploadsDir, name));
+        return {
+          name,
+          url: `/uploads/${name}`,
+          bytes: stat.size,
+          uploadedAt: stat.mtime.toISOString(),
+        };
+      });
+      res.json(files);
+    } catch {
+      res.json([]);
+    }
+  });
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {

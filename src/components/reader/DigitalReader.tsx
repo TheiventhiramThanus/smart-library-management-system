@@ -83,6 +83,7 @@ export const DigitalReader: React.FC = () => {
   const [aiPayload, setAiPayload] = useState<any>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [flippedCard, setFlippedCard] = useState<Record<number, boolean>>({});
+  const [showPdfView, setShowPdfView] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selectedText, setSelectedText] = useState('');
@@ -320,6 +321,19 @@ export const DigitalReader: React.FC = () => {
             <Highlighter className="w-4 h-4" />
           </button>
 
+          {/* Embedded PDF Viewer Toggle when a real PDF is uploaded */}
+          {(activeBook.digitalFileUrl || activeBook.fileUrl)?.toLowerCase().endsWith('.pdf') && (
+            <button
+              onClick={() => setShowPdfView(v => !v)}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                showPdfView ? 'bg-black text-white border-black' : 'bg-white text-black border-black/30 hover:bg-slate-100'
+              }`}
+              title="Toggle Embedded PDF Viewer"
+            >
+              {showPdfView ? 'Text View' : 'View PDF'}
+            </button>
+          )}
+
           {/* AI Chapter Assistant */}
           <button
             onClick={() => {
@@ -411,6 +425,14 @@ export const DigitalReader: React.FC = () => {
         </div>
       )}
       <div className="flex-1 flex overflow-hidden relative">
+        {showPdfView && (activeBook.digitalFileUrl || activeBook.fileUrl) ? (
+          <iframe
+            src={activeBook.digitalFileUrl || activeBook.fileUrl}
+            title={activeBook.title}
+            className="w-full h-full border-0 bg-white"
+          />
+        ) : (
+          <>
         {/* Left Side Drawer: TOC / Search / Bookmarks / Highlights */}
         <AnimatePresence>
           {activeTab !== 'none' && activeTab !== 'settings' && (
@@ -1038,6 +1060,8 @@ export const DigitalReader: React.FC = () => {
             </button>
           </div>
         </main>
+          </>
+        )}
       </div>
 
       {/* Reader Bottom Metrics Ribbon */}

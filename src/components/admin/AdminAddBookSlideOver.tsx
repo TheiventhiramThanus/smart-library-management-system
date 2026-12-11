@@ -460,14 +460,39 @@ export const AdminAddBookSlideOver: React.FC<AdminAddBookSlideOverProps> = ({
     setKeywords(keywords.filter((k) => k !== kw));
   };
 
+  const uploadFileToServer = async (file: File, dataUrl: string) => {
+    try {
+      const res = await fetch('/api/upload-book-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: file.name,
+          contentBase64: dataUrl,
+          mimeType: file.type,
+        }),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  };
+
   const handleCoverFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       if (typeof event.target?.result === 'string') {
-        setCoverUrl(event.target.result);
-        onShowToast('Cover Uploaded', `Custom cover file "${file.name}" loaded.`, 'success');
+        const dataUrl = event.target.result;
+        const uploaded = await uploadFileToServer(file, dataUrl);
+        if (uploaded?.url) {
+          setCoverUrl(uploaded.url);
+          onShowToast('Cover Saved to Server', `Uploaded "${file.name}" (${uploaded.fileSize}).`, 'success');
+        } else {
+          setCoverUrl(dataUrl);
+          onShowToast('Cover Loaded Locally', `Custom cover "${file.name}" attached.`, 'info');
+        }
       }
     };
     reader.readAsDataURL(file);
@@ -477,12 +502,24 @@ export const AdminAddBookSlideOver: React.FC<AdminAddBookSlideOverProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     setDigitalFileName(file.name);
-    setDigitalFileSize(`${(file.size / (1024 * 1024)).toFixed(1)} MB`);
+    setDigitalFileSize(`${(file.size / (1024 * 1024)).toFixed(2)} MB`);
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       if (typeof event.target?.result === 'string') {
-        setDigitalFileUrl(event.target.result);
-        onShowToast('Digital File Attached', `Ready to distribute "${file.name}".`, 'success');
+        const dataUrl = event.target.result;
+        const uploaded = await uploadFileToServer(file, dataUrl);
+        if (uploaded?.url) {
+          setDigitalFileUrl(uploaded.url);
+          setDigitalFileSize(uploaded.fileSize);
+          onShowToast(
+            'Book Uploaded to Server',
+            `"${file.name}" saved permanently at ${uploaded.url}.`,
+            'success'
+          );
+        } else {
+          setDigitalFileUrl(dataUrl);
+          onShowToast('Digital File Attached', `Ready to distribute "${file.name}".`, 'warning');
+        }
       }
     };
     reader.readAsDataURL(file);
