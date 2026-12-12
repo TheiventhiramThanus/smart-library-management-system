@@ -4,8 +4,8 @@ config({ path: '.env', override: true }); // Load and override system environmen
 import express from "express";
 import crypto from "crypto";
 import fs from "fs";
+import os from "os";
 import path from "path";
-import { createServer as createViteServer } from "vite";
 import { db } from "./src/db/index";
 import { books, authors, categories, digitalResources, reviews, borrowRecords, userLibrary, users } from "./src/db/schema";
 import { eq, desc } from "drizzle-orm";
@@ -31,14 +31,25 @@ function safeJsonParse<T>(val: any, fallback: T): T {
   }
 }
 
-async function startServer() {
+const isServerlessRuntime = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
+export function createApiApp() {
   const app = express();
-  const PORT = 3000;
 
   app.use(express.json({ limit: '50mb' }));
 
+  // Normalize Netlify Function prefix so /api/* routes always match
+  app.use((req, _res, next) => {
+    if (req.url.startsWith('/.netlify/functions/api')) {
+      req.url = req.url.replace(/^\/\.netlify\/functions\/api/, '') || '/';
+    }
+    next();
+  });
+
   // Real local storage for Admin-uploaded book files (PDF, EPUB, TXT, cover images)
-  const uploadsDir = path.join(process.cwd(), 'uploads');
+  const uploadsDir = isServerlessRuntime
+    ? path.join(os.tmpdir(), 'smartlib-uploads')
+    : path.join(process.cwd(), 'uploads');
   if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
   }
@@ -54,17 +65,6 @@ async function startServer() {
     }
     next();
   });
-
-  // Auto-seed if books table is empty
-  try {
-    const existingBooks = await db.select().from(books).limit(1);
-    if (!existingBooks || existingBooks.length === 0) {
-      console.log("No books found in database, auto-seeding...");
-      await seedDatabase();
-    }
-  } catch (err) {
-    console.warn("Auto-seed check note:", err);
-  }
 
   // --- API ROUTES ---
 
@@ -1002,23 +1002,25 @@ async function startServer() {
     res.json(lastAutomationRun);
   });
 
-  // Background 60-second automation sweep (study room 15-min timeout & overdue checks)
-  setInterval(async () => {
-    try {
-      const dbRows = await db.select().from(borrowRecords).limit(100);
-      const mapped = dbRows.map(br => ({
-        id: br.recordId || `br-${br.id}`,
-        bookTitle: br.bookTitle || "Library Volume",
-        userName: br.userName || "Library Reader",
-        userEmail: br.userEmail || "reader@university.edu",
-        dueDate: br.dueDate ? new Date(br.dueDate).toISOString() : new Date().toISOString(),
-        status: br.status || "active",
-      }));
-      runAutomationSweep(mapped);
-    } catch {
-      runAutomationSweep([]);
-    }
-  }, 60000);
+  // Background 60-second automation sweep (local server only — never in serverless)
+  if (!isServerlessRuntime) {
+    setInterval(async () => {
+      try {
+        const dbRows = await db.select().from(borrowRecords).limit(100);
+        const mapped = dbRows.map(br => ({
+          id: br.recordId || `br-${br.id}`,
+          bookTitle: br.bookTitle || "Library Volume",
+          userName: br.userName || "Library Reader",
+          userEmail: br.userEmail || "reader@university.edu",
+          dueDate: br.dueDate ? new Date(br.dueDate).toISOString() : new Date().toISOString(),
+          status: br.status || "active",
+        }));
+        runAutomationSweep(mapped);
+      } catch {
+        runAutomationSweep([]);
+      }
+    }, 60000);
+  }
 
   // 13. Real Book & Cover File Upload API
   const ALLOWED_UPLOAD_EXTS = new Set(['.pdf', '.epub', '.txt', '.md', '.png', '.jpg', '.jpeg', '.webp']);
@@ -1073,8 +1075,28 @@ async function startServer() {
     }
   });
 
+  return app;
+}
+
+async function startServer() {
+  const PORT = Number(process.env.PORT) || 3000;
+
+  // Auto-seed if books table is empty
+  try {
+    const existingBooks = await db.select().from(books).limit(1);
+    if (!existingBooks || existingBooks.length === 0) {
+      console.log("No books found in database, auto-seeding...");
+      await seedDatabase();
+    }
+  } catch (err) {
+    console.warn("Auto-seed check note:", err);
+  }
+
+  const app = createApiApp();
+
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
@@ -1093,5 +1115,7 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!isServerlessRuntime) {
+  startServer();
+}
 

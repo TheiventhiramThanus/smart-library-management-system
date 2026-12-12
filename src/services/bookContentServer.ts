@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import PDFDocument from 'pdfkit';
 
@@ -8,7 +9,10 @@ export interface PaginatedBookPage {
   text: string;
 }
 
-const cacheDir = path.join(process.cwd(), 'uploads', 'book-cache');
+const isServerless = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const cacheDir = isServerless
+  ? path.join(os.tmpdir(), 'smartlib-book-cache')
+  : path.join(process.cwd(), 'uploads', 'book-cache');
 
 function ensureCacheDir() {
   if (!fs.existsSync(cacheDir)) {
