@@ -1,7 +1,6 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import PDFDocument from 'pdfkit';
 
 export interface PaginatedBookPage {
   pageNumber: number;
@@ -197,53 +196,137 @@ export async function generateBookPdfBuffer(book: {
     }
   }
 
-  // Generate formatted multi-page PDF via pdfkit
+  // Generate formatted multi-page PDF (lazy-load pdfkit, with zero-dep fallback for serverless)
   const { pages } = await getFullBookPages(book);
   const limitedPages = pages.slice(0, 60);
 
-  return new Promise<{ buffer: Buffer; filename: string }>((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 54 });
-    const chunks: Buffer[] = [];
-    doc.on('data', (c: Buffer) => chunks.push(c));
-    doc.on('end', () => resolve({ buffer: Buffer.concat(chunks), filename }));
-    doc.on('error', reject);
+  try {
+    const pdfkitMod: any = await import('pdfkit');
+    const PDFDocument = pdfkitMod.default || pdfkitMod;
 
-    // Cover Page
-    doc.fontSize(11).fillColor('#555555').text('SMART LIBRARY MANAGEMENT SYSTEM — DIGITAL EDITION', {
-      align: 'center',
+    return await new Promise<{ buffer: Buffer; filename: string }>((resolve, reject) => {
+      const doc = new PDFDocument({ size: 'A4', margin: 54 });
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      doc.on('end', () => resolve({ buffer: Buffer.concat(chunks), filename }));
+      doc.on('error', reject);
+
+      // Cover Page
+      doc.fontSize(11).fillColor('#555555').text('SMART LIBRARY MANAGEMENT SYSTEM — DIGITAL EDITION', {
+        align: 'center',
+      });
+      doc.moveDown(4);
+      doc.fontSize(24).fillColor('#000000').text(book.title, { align: 'center' });
+      doc.moveDown(1);
+      doc.fontSize(14).fillColor('#333333').text(`by ${book.author}`, { align: 'center' });
+      doc.moveDown(2);
+      doc
+        .fontSize(11)
+        .fillColor('#555555')
+        .text(
+          `Category: ${book.category || 'Academic'}   |   ISBN: ${book.isbn || 'N/A'}   |   Year: ${book.publishYear ?? ''}`,
+          { align: 'center' }
+        );
+      doc.moveDown(2);
+      if (book.description) {
+        doc.fontSize(11).fillColor('#222222').text(book.description, { align: 'justify', lineGap: 4 });
+      }
+
+      // Content Pages
+      for (const p of limitedPages) {
+        doc.addPage();
+        doc.fontSize(10).fillColor('#666666').text(`${book.title}  •  Page ${p.pageNumber}`, {
+          align: 'right',
+        });
+        doc.moveDown(0.8);
+        doc.fontSize(13).fillColor('#000000').text(p.title);
+        doc.moveDown(0.6);
+        doc.fontSize(11).fillColor('#111111').text(p.text, {
+          align: 'justify',
+          lineGap: 4,
+        });
+      }
+
+      doc.end();
     });
-    doc.moveDown(4);
-    doc.fontSize(24).fillColor('#000000').text(book.title, { align: 'center' });
-    doc.moveDown(1);
-    doc.fontSize(14).fillColor('#333333').text(`by ${book.author}`, { align: 'center' });
-    doc.moveDown(2);
-    doc
-      .fontSize(11)
-      .fillColor('#555555')
-      .text(
-        `Category: ${book.category || 'Academic'}   |   ISBN: ${book.isbn || 'N/A'}   |   Year: ${book.publishYear ?? ''}`,
-        { align: 'center' }
-      );
-    doc.moveDown(2);
-    if (book.description) {
-      doc.fontSize(11).fillColor('#222222').text(book.description, { align: 'justify', lineGap: 4 });
-    }
+  } catch (err) {
+    console.warn('pdfkit unavailable in serverless runtime, using built-in PDF generator:', err);
+    return { buffer: buildFallbackPdfBuffer(book.title, book.author, limitedPages), filename };
+  }
+}
 
-    // Content Pages
-    for (const p of limitedPages) {
-      doc.addPage();
-      doc.fontSize(10).fillColor('#666666').text(`${book.title}  •  Page ${p.pageNumber}`, {
-        align: 'right',
-      });
-      doc.moveDown(0.8);
-      doc.fontSize(13).fillColor('#000000').text(p.title);
-      doc.moveDown(0.6);
-      doc.fontSize(11).fillColor('#111111').text(p.text, {
-        align: 'justify',
-        lineGap: 4,
-      });
-    }
+function escapePdfText(str: string): string {
+  return str
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+}
 
-    doc.end();
-  });
+function wrapLines(text: string, maxChars = 84): string[] {
+  const words = text.replace(/\s+/g, ' ').trim().split(' ');
+  const lines: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    if ((cur + ' ' + w).trim().length > maxChars) {
+      if (cur) lines.push(cur);
+      cur = w;
+    } else {
+      cur = cur ? `${cur} ${w}` : w;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function buildFallbackPdfBuffer(title: string, author: string, pages: PaginatedBookPage[]): Buffer {
+  const objects: string[] = [];
+  const pageObjIds: number[] = [];
+
+  // Obj 1: Catalog, Obj 2: Pages, Obj 3: Font
+  objects.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  objects.push('PLACEHOLDER_PAGES');
+  objects.push('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
+
+  let nextId = 4;
+  const allPages = pages.slice(0, 40);
+  for (const p of allPages) {
+    const contentId = nextId++;
+    const pageId = nextId++;
+    pageObjIds.push(pageId);
+
+    const lines = [
+      `${title} - ${author} (Page ${p.pageNumber})`,
+      '--------------------------------------------------------------------------------',
+      ...wrapLines(p.text, 86).slice(0, 46),
+    ];
+    let stream = 'BT\n/F1 10 Tf\n48 790 Td\n14 TL\n';
+    for (const line of lines) {
+      stream += `(${escapePdfText(line)}) Tj T*\n`;
+    }
+    stream += 'ET\n';
+
+    objects.push(
+      `${contentId} 0 obj\n<< /Length ${Buffer.byteLength(stream, 'utf8')} >>\nstream\n${stream}endstream\nendobj\n`
+    );
+    objects.push(
+      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`
+    );
+  }
+
+  objects[1] = `2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pageObjIds.length} >>\nendobj\n`;
+
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(pdf, 'utf8'));
+    pdf += obj;
+  }
+  const xrefPos = Buffer.byteLength(pdf, 'utf8');
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(pdf, 'utf8');
 }
