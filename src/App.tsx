@@ -33,6 +33,7 @@ import { StudentLoansPage } from './pages/StudentLoansPage';
 import { StudentNotesPage } from './pages/StudentNotesPage';
 import { StudentStudyGroupsPage } from './pages/StudentStudyGroupsPage';
 import { StudentSettingsPage } from './pages/StudentSettingsPage';
+import { PassVerificationPage } from './pages/PassVerificationPage';
 
 // Helpers for parsing route from URL
 const parseLocation = (): { route: string; param?: string } => {
@@ -136,6 +137,9 @@ const parseLocation = (): { route: string; param?: string } => {
   }
   if (pathname === '/faq' || hash === 'faq') {
     return { route: 'faq' };
+  }
+  if (pathname === '/verify-pass' || hash === 'verify-pass') {
+    return { route: 'verify-pass' };
   }
 
   return { route: 'home' };
@@ -334,6 +338,9 @@ const AppContent: React.FC = () => {
 
       {/* Main Routed Page Content */}
       <main className={`flex-1 ${isAnyDashboard ? 'overflow-hidden' : ''}`}>
+        {currentRoute === 'verify-pass' && (
+          <PassVerificationPage onBack={() => navigate('home')} />
+        )}
         {currentRoute === 'home' && (
           currentRole === 'admin' ? (
             <AdminDashboardPage navigate={navigate} />

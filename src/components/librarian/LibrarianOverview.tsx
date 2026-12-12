@@ -45,6 +45,7 @@ import {
   PencilCornerFlourish,
   PencilDraftingTools
 } from '../common/PencilArtDecorations';
+import { DigitalLibraryPassCard } from '../common/DigitalLibraryPassCard';
 
 interface LibrarianOverviewProps {
   books?: Book[];
@@ -194,6 +195,16 @@ export const LibrarianOverview: React.FC<LibrarianOverviewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Official Librarian Staff QR Pass */}
+      <DigitalLibraryPassCard
+        name="Elena Vance"
+        memberId="LIB-LIB-2024-0412"
+        role="librarian"
+        department="Circulation & Archival Services"
+        email="librarian@smartlib.edu"
+        compact
+      />
 
       {/* 10 Operational KPI Cards Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">

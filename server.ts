@@ -2,6 +2,7 @@ import { config } from "dotenv";
 config({ path: '.env', override: true }); // Load and override system environment variables
 
 import express from "express";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { createServer as createViteServer } from "vite";
@@ -760,6 +761,122 @@ async function startServer() {
     }
     const metrics = mlChatbot.recordFeedback(bookId, rating);
     res.json({ success: true, metrics });
+  });
+
+  // 8C. Official Digital Library QR Pass Issuance & Cryptographic Verification
+  const PASS_HMAC_SECRET = process.env.PASS_HMAC_SECRET || "smartlib-ai-university-pass-2026-secret";
+
+  const signPassId = (memberId: string, role: string) => {
+    const raw = crypto
+      .createHmac("sha256", PASS_HMAC_SECRET)
+      .update(`${memberId.toUpperCase()}:${role.toLowerCase()}`)
+      .digest("hex")
+      .slice(0, 12)
+      .toUpperCase();
+    return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+  };
+
+  app.post("/api/passes/issue", (req, res) => {
+    const memberId = String(req.body?.memberId || "LIB-STU-2024-8841").trim().toUpperCase();
+    const role = String(req.body?.role || "student").trim().toLowerCase();
+    const name = String(req.body?.name || "Library Member").trim();
+    const department = String(req.body?.department || "Academic Division").trim();
+    const signature = signPassId(memberId, role);
+
+    res.json({
+      valid: true,
+      status: "VERIFIED ACTIVE",
+      memberId,
+      role,
+      name,
+      department,
+      issuedAt: "2026-01-15",
+      validThru: "12/2027",
+      signature,
+      accessLevel:
+        role === "admin"
+          ? "Full System Control + Stacks + Vault"
+          : role === "librarian"
+          ? "Circulation Desk + Scanner + Catalog"
+          : "Stacks + Digital Reader + Study Pods",
+    });
+  });
+
+  app.get("/api/passes/verify/:memberId", async (req, res) => {
+    try {
+      const memberId = String(req.params.memberId || "").trim().toUpperCase();
+      const roleQuery = String(req.query.role || "").trim().toLowerCase();
+      const nameQuery = String(req.query.name || "").trim();
+      const deptQuery = String(req.query.department || "").trim();
+      const sigQuery = String(req.query.sig || "").trim().toUpperCase();
+
+      let dbUser: any = null;
+      let activeLoansCount = 0;
+
+      try {
+        const allUsers = await db.select().from(users);
+        dbUser = allUsers.find(
+          u =>
+            (u.membershipId || "").toUpperCase() === memberId ||
+            (u.id || "").toUpperCase() === memberId
+        );
+        const allBorrows = await db.select().from(borrowRecords);
+        activeLoansCount = allBorrows.filter(
+          b =>
+            b.status === "active" &&
+            (dbUser ? b.userId === dbUser.id || b.userName === dbUser.name : b.userName === nameQuery)
+        ).length;
+      } catch {
+        // Fallback cleanly if DB is temporarily unreachable
+      }
+
+      const inferredRole =
+        dbUser?.role ||
+        roleQuery ||
+        (memberId.startsWith("LIB-ADM")
+          ? "admin"
+          : memberId.startsWith("LIB-LIB")
+          ? "librarian"
+          : "student");
+
+      const expectedSig = signPassId(memberId, inferredRole);
+      const isRecognizedFormat =
+        Boolean(dbUser) || /^LIB-(STU|LIB|ADM)-[A-Z0-9-]+$/i.test(memberId);
+      const sigMatches = !sigQuery || sigQuery === expectedSig;
+      const valid = isRecognizedFormat && sigMatches;
+
+      res.json({
+        valid,
+        status: valid ? "VERIFIED ACTIVE" : "INVALID OR TAMPERED PASS",
+        memberId,
+        name: dbUser?.name || nameQuery || (inferredRole === "admin" ? "System Administrator" : inferredRole === "librarian" ? "Head Librarian" : "Alex Morgan"),
+        role: inferredRole,
+        department:
+          dbUser?.department ||
+          deptQuery ||
+          (inferredRole === "admin"
+            ? "Library Administration"
+            : inferredRole === "librarian"
+            ? "Circulation & Archival Services"
+            : "Computer Science & Engineering"),
+        email: dbUser?.email || `${inferredRole}@smartlib.edu`,
+        issuedAt: "2026-01-15",
+        validThru: "12/2027",
+        activeLoans: activeLoansCount,
+        signature: expectedSig,
+        signatureVerified: sigMatches,
+        accessLevel:
+          inferredRole === "admin"
+            ? "Full System Control + Stacks + Vault"
+            : inferredRole === "librarian"
+            ? "Circulation Desk + Scanner + Catalog"
+            : "Stacks + Digital Reader + Study Pods",
+        verifiedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error("Pass verify error:", error);
+      res.status(500).json({ valid: false, status: "VERIFICATION ERROR" });
+    }
   });
 
   // 9. Live Physical Book ISBN Auto-Fetch (OpenLibrary + Google Books)

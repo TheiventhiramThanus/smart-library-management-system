@@ -11,6 +11,7 @@ import { AdminPopularCategories } from './AdminPopularCategories';
 import { AdminActivityCharts } from './AdminActivityCharts';
 import { AdminAiRecommendationOverview } from './AdminAiRecommendationOverview';
 import { AdminRecentActivities } from './AdminRecentActivities';
+import { DigitalLibraryPassCard } from '../common/DigitalLibraryPassCard';
 import { Book, Category } from '../../types';
 
 interface AdminOverviewProps {
@@ -86,6 +87,16 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
+      {/* Official Admin Master QR Pass */}
+      <DigitalLibraryPassCard
+        name="Dr. Suwathi Admin"
+        memberId="LIB-ADM-2024-0001"
+        role="admin"
+        department="Library Executive Administration"
+        email="suvathi0914@gmail.com"
+        compact
+      />
+
       {/* 1. Primary 11 KPI Cards */}
       <AdminKpiCards metrics={kpiMetrics} onSelectKpi={onSelectKpi} />
 

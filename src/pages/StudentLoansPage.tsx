@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import { DashboardWrapper } from '../components/layout/DashboardWrapper';
 import { SmartQrCode } from '../components/common/SmartQrCode';
+import { DigitalLibraryPassCard } from '../components/common/DigitalLibraryPassCard';
 import { openPrintablePdfReceipt } from '../utils/receiptPdf';
 import {
   BookOpen,
@@ -397,22 +398,17 @@ export const StudentLoansPage: React.FC<StudentLoansPageProps> = ({ navigate }) 
           </div>
         </div>
 
-        {/* Smart Campus Strip: Scannable QR Pass + Study Room 15-Min QR Check-In */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* Student QR Library Card */}
-          <div className="p-5 rounded-2xl bg-white border-2 border-black flex items-center justify-between gap-4">
-            <div className="space-y-1.5">
-              <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-black text-white">
-                Scannable QR Pass
-              </span>
-              <h3 className="text-base font-black text-black">{currentUser.name}</h3>
-              <p className="text-xs font-mono font-bold text-neutral-700">{currentUser.membershipId}</p>
-              <p className="text-[11px] text-neutral-600 font-medium">
-                Show this QR at Librarian Desk or Mobile Scanner for instant check-in/out.
-              </p>
-            </div>
-            <SmartQrCode value={`SLM-MEM:${currentUser.membershipId}:${currentUser.email}`} size={96} />
-          </div>
+        {/* Smart Campus Strip: Official Digital QR Library Pass + Study Room 15-Min QR Check-In */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+          {/* Official Verifiable Digital Library Pass */}
+          <DigitalLibraryPassCard
+            name={currentUser.name}
+            memberId={currentUser.membershipId}
+            role={currentUser.role || 'student'}
+            department={currentUser.department || 'Computer Science & Engineering'}
+            email={currentUser.email}
+            avatarUrl={currentUser.avatarUrl}
+          />
 
           {/* Study Room QR Check-In */}
           <div className="p-5 rounded-2xl bg-white border-2 border-black space-y-3">
