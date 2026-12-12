@@ -660,59 +660,78 @@ export function createApiApp() {
 
   // 8B. Real ML-Trained Library Chatbot (Multinomial Naive Bayes + TF-IDF Cosine RAG)
   const trainMlChatbotFromDb = async () => {
-    const [dbBooks, dbAuthors, dbCategories] = await Promise.all([
-      db.select().from(books),
-      db.select().from(authors),
-      db.select().from(categories),
-    ]);
+    const dbBooks = await db.select().from(books);
+    let dbAuthors: any[] = [];
+    let dbCategories: any[] = [];
+    try {
+      dbAuthors = await db.select().from(authors);
+    } catch {
+      dbAuthors = [];
+    }
+    try {
+      dbCategories = await db.select().from(categories);
+    } catch {
+      dbCategories = [];
+    }
 
-    const mappedBooks = dbBooks.map(b => ({
-      id: b.id,
-      title: b.title,
-      author: b.author,
-      category: b.category,
-      description: b.description || "",
-      excerpt: b.excerpt || "",
-      coverImage: b.coverUrl || "",
-      pages: b.pages || 240,
-      rating: b.rating || 4.7,
-      difficulty: b.difficulty || "Intermediate",
-      availableCopies: b.availableCopies ?? 3,
-      totalCopies: b.totalCopies ?? 5,
-      tags: safeJsonParse<string[]>(b.tags, []),
-      publishedYear: b.publishYear || 2020,
-      isbn: b.isbn || "",
-    }));
+    const mappedBooks = dbBooks.map(b => {
+      const parsedTags = safeJsonParse<any>(b.tags, []);
+      return {
+        id: b.id,
+        title: b.title || "Untitled Book",
+        author: b.author || "Unknown Author",
+        category: b.category || "General",
+        description: b.description || "",
+        excerpt: b.excerpt || "",
+        coverImage: b.coverUrl || "",
+        pages: b.pages || 240,
+        rating: b.rating || 4.7,
+        difficulty: b.difficulty || "Intermediate",
+        availableCopies: b.availableCopies ?? 3,
+        totalCopies: b.totalCopies ?? 5,
+        tags: Array.isArray(parsedTags) ? parsedTags.map(String) : [],
+        publishedYear: b.publishYear || 2020,
+        isbn: b.isbn || "",
+      };
+    });
 
-    const mappedAuthors = dbAuthors.map(a => ({
-      id: a.authorId || `author-${a.id}`,
-      name: a.name,
-      bio: a.bio || "",
-      nationality: a.nationality || "",
-      notableWorks: safeJsonParse<string[]>(a.notableWorks, []),
-      quote: a.quote || "",
-      rating: a.rating || 4.8,
-    }));
+    const mappedAuthors = dbAuthors.map(a => {
+      const parsedWorks = safeJsonParse<any>(a.notableWorks, []);
+      return {
+        id: a.authorId || `author-${a.id}`,
+        name: a.name || "Unknown Author",
+        bio: a.bio || "",
+        nationality: a.nationality || "",
+        notableWorks: Array.isArray(parsedWorks) ? parsedWorks.map(String) : [],
+        quote: a.quote || "",
+        rating: a.rating || 4.8,
+      };
+    });
 
-    const mappedCategories = dbCategories.map(c => ({
-      id: c.slug || `cat-${c.id}`,
-      name: c.name,
-      description: c.description || c.shortDescription || "",
-      bookCount: c.bookCount || 0,
-      topics: safeJsonParse<string[]>(c.topics, []),
-    }));
+    const mappedCategories = dbCategories.map(c => {
+      const parsedTopics = safeJsonParse<any>(c.topics, []);
+      return {
+        id: c.slug || `cat-${c.id}`,
+        name: c.name || "General",
+        description: c.description || c.shortDescription || "",
+        bookCount: c.bookCount || 0,
+        topics: Array.isArray(parsedTopics) ? parsedTopics.map(String) : [],
+      };
+    });
 
     return mlChatbot.train(mappedBooks, mappedAuthors, mappedCategories);
   };
 
-  // Auto-train ML Chatbot on startup in the background
-  trainMlChatbotFromDb()
-    .then(m => {
-      console.log(
-        `ML Chatbot trained: ${m.documentsIndexed} docs, ${m.vocabularySize} vocab, ${m.intentClasses} intents in ${m.trainingTimeMs}ms`
-      );
-    })
-    .catch(err => console.warn("ML Chatbot startup training skipped:", err?.message || err));
+  // Auto-train ML Chatbot on startup in local server mode (in serverless, train lazily on first ML request)
+  if (!isServerlessRuntime) {
+    trainMlChatbotFromDb()
+      .then(m => {
+        console.log(
+          `ML Chatbot trained: ${m.documentsIndexed} docs, ${m.vocabularySize} vocab, ${m.intentClasses} intents in ${m.trainingTimeMs}ms`
+        );
+      })
+      .catch(err => console.warn("ML Chatbot startup training skipped:", err?.message || err));
+  }
 
   app.get("/api/ml/status", async (req, res) => {
     try {
