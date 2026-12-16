@@ -275,15 +275,42 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   }, []);
 
+  const isDemoUser =
+    currentUser?.email?.toLowerCase() === 'alex.morgan@university.edu' ||
+    currentUser?.id === 'user-student-1';
+
   const [myLibrary, setMyLibrary] = useState<UserLibraryItem[]>(() => {
-    const saved = localStorage.getItem('smart_library_my_library');
+    const key = `smart_library_my_library_${currentUser?.id || 'guest'}`;
+    const saved = localStorage.getItem(key);
     if (saved) {
       try {
         return JSON.parse(saved);
       } catch {}
     }
-    return INITIAL_USER_LIBRARY;
+    return isDemoUser ? INITIAL_USER_LIBRARY : [];
   });
+
+  useEffect(() => {
+    const uid = currentUser?.id || 'guest';
+    const demo =
+      currentUser?.email?.toLowerCase() === 'alex.morgan@university.edu' ||
+      uid === 'user-student-1';
+    const saved = localStorage.getItem(`smart_library_my_library_${uid}`);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        setMyLibrary(Array.isArray(parsed) ? parsed : []);
+        return;
+      } catch {}
+    }
+    setMyLibrary(demo ? INITIAL_USER_LIBRARY : []);
+  }, [currentUser?.id, currentUser?.email]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(`smart_library_my_library_${currentUser?.id || 'guest'}`, JSON.stringify(myLibrary));
+    } catch {}
+  }, [myLibrary, currentUser?.id]);
 
   const [authors, setAuthors] = useState<Author[]>(() => {
     const saved = localStorage.getItem('smart_library_authors');

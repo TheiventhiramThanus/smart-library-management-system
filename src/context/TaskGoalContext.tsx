@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useMemo } from '
 import confetti from 'canvas-confetti';
 import { ReadingTask, ReadingGoal, Achievement, UserStats } from '../types';
 import { INITIAL_TASKS, INITIAL_GOALS, INITIAL_ACHIEVEMENTS } from '../data/mockReadingData';
+import { useAuth } from './AuthContext';
 
 interface TaskGoalContextType {
   tasks: ReadingTask[];
@@ -27,49 +28,58 @@ interface TaskGoalContextType {
 const TaskGoalContext = createContext<TaskGoalContextType | undefined>(undefined);
 
 export const TaskGoalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [tasks, setTasks] = useState<ReadingTask[]>(() => {
-    const saved = localStorage.getItem('smart_library_tasks');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {}
-    }
-    return INITIAL_TASKS;
-  });
+  const { currentUser } = useAuth();
+  const uid = currentUser?.id || 'guest';
+  const isDemoUser =
+    currentUser?.email?.toLowerCase() === 'alex.morgan@university.edu' ||
+    uid === 'user-student-1';
 
-  const [goals, setGoals] = useState<ReadingGoal[]>(() => {
-    const saved = localStorage.getItem('smart_library_goals');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {}
-    }
-    return INITIAL_GOALS;
-  });
+  const loadForUser = <T,>(prefix: string, demoFallback: T, freshFallback: T): T => {
+    try {
+      const saved = localStorage.getItem(`${prefix}_${uid}`);
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return isDemoUser ? demoFallback : freshFallback;
+  };
 
-  const [achievements, setAchievements] = useState<Achievement[]>(() => {
-    const saved = localStorage.getItem('smart_library_achievements');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {}
-    }
-    return INITIAL_ACHIEVEMENTS;
-  });
+  const freshAchievements: Achievement[] = INITIAL_ACHIEVEMENTS.map(a => ({
+    ...a,
+    unlocked: false,
+    progress: 0,
+  }));
 
-  const [streakDays, setStreakDays] = useState<number>(14);
+  const [tasks, setTasks] = useState<ReadingTask[]>(() =>
+    loadForUser('smart_library_tasks', INITIAL_TASKS, [])
+  );
 
-  useEffect(() => {
-    localStorage.setItem('smart_library_tasks', JSON.stringify(tasks));
-  }, [tasks]);
+  const [goals, setGoals] = useState<ReadingGoal[]>(() =>
+    loadForUser('smart_library_goals', INITIAL_GOALS, [])
+  );
+
+  const [achievements, setAchievements] = useState<Achievement[]>(() =>
+    loadForUser('smart_library_achievements', INITIAL_ACHIEVEMENTS, freshAchievements)
+  );
+
+  const [streakDays, setStreakDays] = useState<number>(isDemoUser ? 14 : 1);
 
   useEffect(() => {
-    localStorage.setItem('smart_library_goals', JSON.stringify(goals));
-  }, [goals]);
+    setTasks(loadForUser('smart_library_tasks', INITIAL_TASKS, []));
+    setGoals(loadForUser('smart_library_goals', INITIAL_GOALS, []));
+    setAchievements(loadForUser('smart_library_achievements', INITIAL_ACHIEVEMENTS, freshAchievements));
+    setStreakDays(isDemoUser ? 14 : 1);
+  }, [uid, isDemoUser]);
 
   useEffect(() => {
-    localStorage.setItem('smart_library_achievements', JSON.stringify(achievements));
-  }, [achievements]);
+    localStorage.setItem(`smart_library_tasks_${uid}`, JSON.stringify(tasks));
+  }, [tasks, uid]);
+
+  useEffect(() => {
+    localStorage.setItem(`smart_library_goals_${uid}`, JSON.stringify(goals));
+  }, [goals, uid]);
+
+  useEffect(() => {
+    localStorage.setItem(`smart_library_achievements_${uid}`, JSON.stringify(achievements));
+  }, [achievements, uid]);
 
   const triggerCelebration = () => {
     try {

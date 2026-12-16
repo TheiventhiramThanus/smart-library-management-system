@@ -598,7 +598,7 @@ export function createApiApp() {
     }
   });
 
-  // 7. Users API
+  // 7. Users API (Read, Register, and Login Lookup)
   app.get("/api/users", async (req, res) => {
     try {
       const rows = await db.select().from(users);
@@ -609,6 +609,68 @@ export function createApiApp() {
       res.json(parsed);
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch users" });
+    }
+  });
+
+  app.post("/api/users", async (req, res) => {
+    try {
+      const { id, name, email, role, membershipId, department, avatarUrl, isVerified, preferences } = req.body || {};
+      const cleanEmail = String(email || "").trim().toLowerCase();
+      if (!cleanEmail || !name) {
+        return res.status(400).json({ error: "name and email are required" });
+      }
+      const existingRows = await db.select().from(users);
+      const existing = existingRows.find(u => (u.email || "").toLowerCase() === cleanEmail);
+      if (existing) {
+        return res.json({
+          ...existing,
+          preferences: safeJsonParse(existing.preferences, {}),
+        });
+      }
+      const newRecord = {
+        id: String(id || `user-${Date.now()}`),
+        name: String(name).trim(),
+        email: cleanEmail,
+        role: String(role || "student"),
+        membershipId: String(membershipId || `LIB-STU-${Math.floor(1000 + Math.random() * 9000)}`),
+        department: String(department || "Academic Community"),
+        avatarUrl: String(avatarUrl || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80"),
+        isVerified: isVerified !== false,
+        preferences: typeof preferences === "string" ? preferences : JSON.stringify(preferences || {}),
+      };
+      const inserted = await db.insert(users).values(newRecord).returning();
+      const saved = inserted[0];
+      res.json({
+        ...saved,
+        preferences: safeJsonParse(saved.preferences, {}),
+      });
+    } catch (error) {
+      console.error("Failed to register user:", error);
+      res.status(500).json({ error: "Failed to register user" });
+    }
+  });
+
+  app.post("/api/auth/login", async (req, res) => {
+    try {
+      const cleanEmail = String(req.body?.email || "").trim().toLowerCase();
+      if (!cleanEmail) {
+        return res.json({ found: false });
+      }
+      const rows = await db.select().from(users);
+      const matched = rows.find(u => (u.email || "").toLowerCase() === cleanEmail);
+      if (!matched) {
+        return res.json({ found: false });
+      }
+      res.json({
+        found: true,
+        user: {
+          ...matched,
+          avatar: matched.avatarUrl,
+          preferences: safeJsonParse(matched.preferences, {}),
+        },
+      });
+    } catch (error) {
+      res.json({ found: false });
     }
   });
 

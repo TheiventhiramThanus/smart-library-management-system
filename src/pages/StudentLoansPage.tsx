@@ -153,7 +153,17 @@ export const StudentLoansPage: React.FC<StudentLoansPageProps> = ({ navigate }) 
   const { currentUser } = useAuth();
   const { showToast } = useNotification();
 
-  const [loans, setLoans] = useState<LoanItem[]>(INITIAL_LOANS);
+  const isDemoStudent =
+    currentUser.email?.toLowerCase() === 'alex.morgan@university.edu' ||
+    currentUser.id === 'user-student-1';
+
+  const [loans, setLoans] = useState<LoanItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(`smart_library_loans_${currentUser.id}`);
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return isDemoStudent ? INITIAL_LOANS : [];
+  });
   const [filterTab, setFilterTab] = useState<'all' | 'active' | 'reserved' | 'returned'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showSlipModal, setShowSlipModal] = useState<LoanItem | null>(null);
@@ -164,9 +174,34 @@ export const StudentLoansPage: React.FC<StudentLoansPageProps> = ({ navigate }) 
   const [showPayFineModal, setShowPayFineModal] = useState(false);
   const [paymentGateway, setPaymentGateway] = useState<'Stripe Test Mode' | 'PayHere Sandbox'>('Stripe Test Mode');
   const [cardLast4Input, setCardLast4Input] = useState('4242 4242 4242 4242');
-  const [fineBalance, setFineBalance] = useState(2.5);
+  const [fineBalance, setFineBalance] = useState<number>(isDemoStudent ? 2.5 : 0);
   const [lastReceipt, setLastReceipt] = useState<any | null>(null);
   const [isPaying, setIsPaying] = useState(false);
+
+  // Reload per-student loans & fine balance whenever the logged-in student changes
+  useEffect(() => {
+    const demo =
+      currentUser.email?.toLowerCase() === 'alex.morgan@university.edu' ||
+      currentUser.id === 'user-student-1';
+    try {
+      const saved = localStorage.getItem(`smart_library_loans_${currentUser.id}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        setLoans(Array.isArray(parsed) ? parsed : []);
+      } else {
+        setLoans(demo ? INITIAL_LOANS : []);
+      }
+    } catch {
+      setLoans(demo ? INITIAL_LOANS : []);
+    }
+    setFineBalance(demo ? 2.5 : 0);
+  }, [currentUser.id, currentUser.email]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(`smart_library_loans_${currentUser.id}`, JSON.stringify(loans));
+    } catch {}
+  }, [loans, currentUser.id]);
 
   useEffect(() => {
     fetch('/api/study-rooms')
