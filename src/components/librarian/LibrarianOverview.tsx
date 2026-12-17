@@ -46,6 +46,7 @@ import {
   PencilDraftingTools
 } from '../common/PencilArtDecorations';
 import { DigitalLibraryPassCard } from '../common/DigitalLibraryPassCard';
+import { useAuth } from '../../context/AuthContext';
 
 interface LibrarianOverviewProps {
   books?: Book[];
@@ -62,6 +63,7 @@ export const LibrarianOverview: React.FC<LibrarianOverviewProps> = ({
   onQuickAction,
   onShowToast
 }) => {
+  const { currentUser } = useAuth();
   // Quick Search States
   const [quickBookQuery, setQuickBookQuery] = useState('');
   const [quickMemberQuery, setQuickMemberQuery] = useState('');
@@ -198,11 +200,12 @@ export const LibrarianOverview: React.FC<LibrarianOverviewProps> = ({
 
       {/* Official Librarian Staff QR Pass */}
       <DigitalLibraryPassCard
-        name="Elena Vance"
-        memberId="LIB-LIB-2024-0412"
+        name={currentUser?.name || 'Elena Vance'}
+        memberId={currentUser?.membershipId || 'LIB-LIB-2024-0412'}
         role="librarian"
-        department="Circulation & Archival Services"
-        email="librarian@smartlib.edu"
+        department={currentUser?.department || 'Circulation & Archival Services'}
+        email={currentUser?.email || 'librarian@smartlib.edu'}
+        avatarUrl={currentUser?.avatar}
         compact
       />
 
